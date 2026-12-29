@@ -26,11 +26,7 @@ pub struct Pixels {
 }
 impl Pixels {
     pub fn fit(&self, size: usize) -> Self {
-        let scale = (size as f64 / self.width as f64)
-            .min(size as f64 / self.height as f64)
-            .min(1.0);
-        let w = (self.width as f64 * scale).round().max(1.0) as usize;
-        let h = (self.height as f64 * scale).round().max(1.0) as usize;
+        let (w, h) = crate::layout::fit_dimensions(self.width, self.height, size);
         if w == self.width && h == self.height {
             return self.clone();
         }

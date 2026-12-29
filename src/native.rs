@@ -1,8 +1,10 @@
 use crate::{
-    config::{self, Config, Entry},
+    config::{self, Config, Entry, LauncherSettings},
     graphics::{self as g, wide, Bitmap, Frame, Theme},
+    i18n::{self, tr, Language, Text as T},
     icons,
-    layout::{px, Grid},
+    layout::{px, Grid, Insertion, PreviewTransform},
+    reorder::{self, Drag, Source},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -55,9 +57,21 @@ struct View {
     dpi: u32,
     advanced: bool,
     status: String,
+    status_key: Option<T>,
+    status_detail: Option<String>,
+    language: Language,
+    draft_grid: Grid,
+    draft_icons: Vec<Option<Rc<Bitmap>>>,
+    draft_opacity: u32,
+    preview_page: usize,
+    preview_hover: Option<usize>,
+    drag_from: Option<usize>,
+    drag_point: Option<(i32, i32)>,
+    insertion: Option<Insertion>,
+    preview_zoom: i32,
     capturing: bool,
     input_frames: Vec<RECT>,
-    opacity: u8,
+    opacity: u32,
     popup_dpi: u32,
     scroll: i32,
 }
@@ -86,14 +100,21 @@ struct App {
     test_dpi: Option<u32>,
     scroll: i32,
     hook: HHOOK,
+    draft: LauncherSettings,
+    sources: Vec<Option<icons::Pixels>>,
+    source_request: i32,
+    draft_icons: Vec<Option<Rc<Bitmap>>>,
+    draft_icon_size: i32,
+    draft_grid: Grid,
+    preview_page: usize,
+    preview_hover: Option<usize>,
+    drag: Option<Drag>,
+    insertion: Option<Insertion>,
+    manager_tooltip: HWND,
+    manager_tips: Vec<Vec<u16>>,
 }
 unsafe fn message(owner: HWND, s: &str) {
-    MessageBoxW(
-        owner,
-        wide(s).as_ptr(),
-        wide("Porta").as_ptr(),
-        MB_OK | MB_ICONINFORMATION,
-    );
+    crate::dialog::show(owner, s, false);
 }
 unsafe fn text(h: HWND) -> String {
     let n = GetWindowTextLengthW(h).max(0);
@@ -105,20 +126,33 @@ fn handle(a: &App, id: usize) -> HWND {
     a.controls.get(&id).copied().unwrap_or(null_mut())
 }
 unsafe fn status(a: &App, s: &str) {
-    VIEW.with(|v| v.borrow_mut().status = s.into());
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        v.status = s.into();
+        v.status_key = T::ALL.iter().copied().find(|k| tr(*k) == s);
+        v.status_detail = None;
+    });
+    if !handle(a, 350).is_null() {
+        SetWindowTextW(handle(a, 350), wide(s).as_ptr());
+    }
     InvalidateRect(a.manager, null(), 0);
+}
+unsafe fn status_error(a: &App, key: T, detail: &str) {
+    status(a, &format!("{}: {detail}", tr(key)));
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        v.status_key = Some(key);
+        v.status_detail = Some(detail.into());
+    });
 }
 unsafe fn persist(a: &App) {
     if !a.writable {
-        status(
-            a,
-            "設定ファイルを保護しています。修復してから再起動してください。",
-        );
+        status(a, tr(T::ReadOnly));
         return;
     }
     match config::save(&a.path, &a.config) {
-        Ok(()) => status(a, "保存しました。"),
-        Err(e) => status(a, &format!("保存できません: {e}")),
+        Ok(()) => status(a, tr(T::Saved)),
+        Err(e) => status_error(a, T::SaveFailed, &e),
     }
 }
 unsafe fn tray(hwnd: HWND, action: u32) -> bool {
@@ -129,7 +163,7 @@ unsafe fn tray(hwnd: HWND, action: u32) -> bool {
     n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     n.uCallbackMessage = TRAY;
     n.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
-    let tip = wide("Porta — 左クリックで管理");
+    let tip = wide(tr(T::TrayTip));
     n.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(action, &n) != 0
 }
@@ -155,7 +189,7 @@ fn hotkey_name(mods: u32, key: u32) -> String {
             if n > 0 {
                 String::from_utf16_lossy(&b[..n as usize])
             } else {
-                format!("Key {key}")
+                format!("{} {key}", tr(T::Key))
             }
         }
     };
@@ -237,7 +271,7 @@ unsafe fn capture_key(a: &mut App, mods: u32, key: u32) {
     }
     if key == VK_ESCAPE as u32 {
         end_capture(a);
-        status(a, "変更をキャンセルしました。");
+        status(a, tr(T::Cancelled));
         return;
     }
     if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].contains(&(key as u16)) {
@@ -245,7 +279,7 @@ unsafe fn capture_key(a: &mut App, mods: u32, key: u32) {
     }
     if !a.writable {
         end_capture(a);
-        status(a, "設定ファイルが読み取り専用のため変更できません。");
+        status(a, tr(T::ReadOnly));
         return;
     }
     let ok = register_hotkey(a, mods, key);
@@ -253,10 +287,7 @@ unsafe fn capture_key(a: &mut App, mods: u32, key: u32) {
     if ok {
         persist(a)
     } else {
-        status(
-            a,
-            "この組み合わせは使用中、またはWindowsで予約されています。以前の設定を維持しました。",
-        );
+        status(a, tr(T::ShortcutBusy));
     }
 }
 unsafe extern "system" fn button_proc(
@@ -338,23 +369,32 @@ unsafe fn create_control(a: &mut App, id: usize, class: &str, title: &str, style
 }
 unsafe fn build_manager(a: &mut App) {
     a.dpi = a.test_dpi.unwrap_or(GetDpiForWindow(a.manager).max(96));
+    a.draft = a.config.launcher.clone();
+    a.preview_page = 0;
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         v.theme = Some(Theme::new(a.dpi));
         v.dpi = a.dpi;
-        v.status = "変更後は「保存」で反映します。".into();
+        v.language = a.config.language;
     });
+    for (id, key) in [
+        (101, T::AddFile),
+        (108, T::AddFolder),
+        (102, T::AddPath),
+        (103, T::Save),
+        (104, T::Delete),
+        (109, T::DetailsClosed),
+        (150, T::Apply),
+    ] {
+        create_control(a, id, "BUTTON", tr(key), WS_TABSTOP | BS_OWNERDRAW as u32);
+    }
     for (id, title) in [
-        (101, "ファイル追加"),
-        (108, "フォルダ追加"),
-        (102, "パスから追加"),
-        (103, "保存"),
-        (104, "削除"),
         (105, "↑"),
         (106, "↓"),
         (107, ""),
-        (109, "詳細設定 ▸"),
-        (150, "適用"),
+        (151, ""),
+        (154, "‹"),
+        (155, "›"),
     ] {
         create_control(a, id, "BUTTON", title, WS_TABSTOP | BS_OWNERDRAW as u32);
     }
@@ -362,7 +402,7 @@ unsafe fn build_manager(a: &mut App) {
         a,
         110,
         "LISTBOX",
-        "登録済みアプリ",
+        tr(T::Apps),
         WS_TABSTOP
             | WS_VSCROLL
             | LBS_NOTIFY as u32
@@ -371,24 +411,26 @@ unsafe fn build_manager(a: &mut App) {
             | LBS_NOINTEGRALHEIGHT as u32,
     );
     SetWindowTheme(handle(a, 110), wide("DarkMode_Explorer").as_ptr(), null());
-    for (i, title) in [
-        "表示名",
-        "対象パス",
-        "起動引数",
-        "作業フォルダ",
-        "アイコンのパス",
-        "番号",
-        "アイコン px",
-        "最大列数",
-        "セル px",
-        "不透明度 %",
+    SetWindowSubclass(handle(a, 110), Some(list_proc), 2, 0);
+    DragAcceptFiles(handle(a, 110), 1);
+    for (i, key) in [
+        T::Name,
+        T::Target,
+        T::Arguments,
+        T::WorkDirectory,
+        T::IconPath,
+        T::IconIndex,
+        T::IconSize,
+        T::Columns,
+        T::CellSize,
+        T::Opacity,
     ]
     .iter()
     .enumerate()
     {
         let id = if i < 6 { 120 + i } else { 140 + i - 6 };
-        let label_id = if i < 6 { 300 + i } else { 310 + i - 6 };
-        create_control(a, label_id, "STATIC", title, 0);
+        let label = if i < 6 { 300 + i } else { 310 + i - 6 };
+        create_control(a, label, "STATIC", tr(*key), 0);
         create_control(
             a,
             id,
@@ -403,20 +445,148 @@ unsafe fn build_manager(a: &mut App) {
             0,
         );
     }
+    for i in 0..8 {
+        create_control(
+            a,
+            170 + i,
+            "BUTTON",
+            if i % 2 == 0 { "−" } else { "+" },
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+        );
+    }
+    create_control(a, 350, "STATIC", "", 0x4000 /* SS_ENDELLIPSIS */);
+    create_control(a, 351, "STATIC", "", 2 /* SS_RIGHT */);
+    let small = VIEW.with(|v| v.borrow().theme.as_ref().unwrap().small);
+    SendMessageW(handle(a, 350), WM_SETFONT, small as usize, 0);
+    SendMessageW(handle(a, 351), WM_SETFONT, small as usize, 0);
+    create_control(a, 160, "PortaPreview", "", WS_TABSTOP);
+    DragAcceptFiles(handle(a, 160), 1);
+    write_settings(a);
+    localize(a);
+    layout_manager(a);
+    refresh(a);
+    status(a, tr(T::Idle));
+}
+unsafe fn write_settings(a: &App) {
     for (id, value) in [
-        (140, a.config.launcher.icon_size),
-        (141, a.config.launcher.max_columns),
-        (142, a.config.launcher.cell_size),
-        (143, a.config.launcher.opacity),
+        (140, a.draft.icon_size),
+        (141, a.draft.max_columns),
+        (142, a.draft.cell_size),
+        (143, a.draft.opacity),
     ] {
         SetWindowTextW(handle(a, id), wide(&value.to_string()).as_ptr());
     }
+}
+unsafe fn localize(a: &mut App) {
+    i18n::set(a.config.language);
+    VIEW.with(|v| v.borrow_mut().language = a.config.language);
+    SetWindowTextW(a.manager, wide(tr(T::ManagerTitle)).as_ptr());
+    for (id, key) in [
+        (101, T::AddFile),
+        (108, T::AddFolder),
+        (102, T::AddPath),
+        (103, T::Save),
+        (104, T::Delete),
+        (150, T::Apply),
+        (110, T::Apps),
+        (300, T::Name),
+        (301, T::Target),
+        (302, T::Arguments),
+        (303, T::WorkDirectory),
+        (304, T::IconPath),
+        (305, T::IconIndex),
+        (310, T::IconSize),
+        (311, T::Columns),
+        (312, T::CellSize),
+        (313, T::Opacity),
+    ] {
+        SetWindowTextW(handle(a, id), wide(tr(key)).as_ptr());
+    }
     SetWindowTextW(
-        handle(a, 107),
-        wide(&hotkey_name(a.config.hotkey_modifiers, a.config.hotkey_key)).as_ptr(),
+        handle(a, 109),
+        wide(tr(if a.advanced {
+            T::DetailsOpen
+        } else {
+            T::DetailsClosed
+        }))
+        .as_ptr(),
     );
-    layout_manager(a);
-    refresh(a);
+    let language_name = a
+        .config
+        .language
+        .text(if a.config.language == Language::Ja {
+            T::Japanese
+        } else {
+            T::English
+        });
+    SetWindowTextW(handle(a, 151), wide(&format!("{language_name} ▼")).as_ptr());
+    let key_name = if a.capturing {
+        tr(T::CaptureWaiting).to_string()
+    } else {
+        hotkey_name(a.config.hotkey_modifiers, a.config.hotkey_key)
+    };
+    SetWindowTextW(handle(a, 107), wide(&key_name).as_ptr());
+    let message = VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        let key = v.status_key.unwrap_or(T::Idle);
+        let value = if let Some(detail) = &v.status_detail {
+            format!("{}: {detail}", tr(key))
+        } else {
+            tr(key).into()
+        };
+        v.status = value.clone();
+        v.status_key = Some(key);
+        value
+    });
+    SetWindowTextW(handle(a, 350), wide(&message).as_ptr());
+    manager_tips(a);
+    tray(a.manager, NIM_MODIFY);
+    InvalidateRect(a.manager, null(), 0);
+    InvalidateRect(handle(a, 160), null(), 0);
+}
+unsafe fn manager_tips(a: &mut App) {
+    if !a.manager_tooltip.is_null() {
+        DestroyWindow(a.manager_tooltip);
+        a.manager_tooltip = null_mut();
+    }
+    a.manager_tips.clear();
+    if a.controls.is_empty() {
+        return;
+    }
+    let tip = CreateWindowExW(
+        WS_EX_TOPMOST,
+        wide("tooltips_class32").as_ptr(),
+        null(),
+        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+        0,
+        0,
+        0,
+        0,
+        a.manager,
+        null_mut(),
+        GetModuleHandleW(null()),
+        null(),
+    );
+    a.manager_tooltip = tip;
+    SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, px(420, a.dpi) as isize);
+    for (id, key) in [
+        (151, T::LanguageHint),
+        (107, T::HotkeyHint),
+        (160, T::PreviewHelp),
+        (154, T::PreviousPage),
+        (155, T::NextPage),
+        (105, T::MoveUp),
+        (106, T::MoveDown),
+    ] {
+        a.manager_tips.push(wide(tr(key)));
+        let mut ti: TTTOOLINFOW = zeroed();
+        ti.cbSize = size_of::<TTTOOLINFOW>() as u32;
+        ti.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
+        ti.hwnd = a.manager;
+        ti.uId = handle(a, id) as usize;
+        ti.lpszText = a.manager_tips.last_mut().unwrap().as_mut_ptr();
+        SendMessageW(tip, TTM_ADDTOOLW, 0, &ti as *const _ as isize);
+    }
 }
 unsafe fn layout_manager(a: &mut App) {
     if a.controls.is_empty() {
@@ -424,159 +594,209 @@ unsafe fn layout_manager(a: &mut App) {
     }
     let mut r: RECT = zeroed();
     GetClientRect(a.manager, &mut r);
-    let w = r.right * 96 / a.dpi as i32;
     let actual_h = r.bottom * 96 / a.dpi as i32;
-    let h = actual_h.max(800);
-    a.scroll = a.scroll.clamp(0, h - actual_h);
+    let w = r.right * 96 / a.dpi as i32;
+    let layout = crate::manager_layout::ManagerLayout::new(w, actual_h, a.advanced);
+    a.scroll = a.scroll.clamp(0, (layout.content_height - actual_h).max(0));
     let si = SCROLLINFO {
         cbSize: size_of::<SCROLLINFO>() as u32,
         fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
         nMin: 0,
-        nMax: h - 1,
+        nMax: layout.content_height.max(actual_h) - 1,
         nPage: actual_h.max(1) as u32,
         nPos: a.scroll,
         nTrackPos: 0,
     };
     SetScrollInfo(a.manager, SB_VERT, &si, 1);
-    let right = 308;
-    let inner = w - right - 64;
-    let half = (inner - 16) / 2;
-    let mut positions = vec![
-        (110, 32, 138, 244, h - 328),
-        (101, 40, h - 184, 106, 34),
-        (108, 154, h - 184, 106, 34),
-        (105, 40, h - 68, 48, 32),
-        (106, 96, h - 68, 48, 32),
-        (300, 328, 188, inner, 20),
-        (120, 336, 216, inner - 16, 20),
-        (301, 328, 252, inner, 20),
-        (121, 336, 280, inner - 16, 20),
-        (302, 328, 316, half, 20),
-        (122, 336, 344, half - 16, 20),
-        (303, 328 + half + 16, 316, half, 20),
-        (123, 336 + half + 16, 344, half - 16, 20),
-        (109, 328, 386, 138, 32),
-        (304, 328, 430, inner - 96, 20),
-        (124, 336, 458, inner - 112, 20),
-        (305, w - 128, 430, 72, 20),
-        (125, w - 120, 458, 56, 20),
-        (102, 328, h - 280, 130, 34),
-        (103, w - 268, h - 280, 110, 34),
-        (104, w - 148, h - 280, 92, 34),
-        (107, w - 300, h - 66, 244, 34),
-        (150, w - 148, h - 154, 92, 34),
-    ];
-    let settings_width = (inner - 108) / 4;
-    for i in 0..4 {
-        positions.push((
-            310 + i,
-            328 + i as i32 * settings_width,
-            h - 180,
-            settings_width - 8,
-            20,
-        ));
-        positions.push((
-            140 + i,
-            336 + i as i32 * settings_width,
-            h - 152,
-            settings_width - 24,
-            20,
-        ));
-    }
-    let mut frames = vec![
-        g::rect(
-            px(328, a.dpi),
-            px(208, a.dpi),
-            px(inner, a.dpi),
-            px(36, a.dpi),
-        ),
-        g::rect(
-            px(328, a.dpi),
-            px(272, a.dpi),
-            px(inner, a.dpi),
-            px(36, a.dpi),
-        ),
-        g::rect(
-            px(328, a.dpi),
-            px(336, a.dpi),
-            px(half, a.dpi),
-            px(36, a.dpi),
-        ),
-        g::rect(
-            px(328 + half + 16, a.dpi),
-            px(336, a.dpi),
-            px(half, a.dpi),
-            px(36, a.dpi),
-        ),
-    ];
-    if a.advanced {
-        frames.push(g::rect(
-            px(328, a.dpi),
-            px(450, a.dpi),
-            px(inner - 96, a.dpi),
-            px(36, a.dpi),
-        ));
-        frames.push(g::rect(
-            px(w - 128, a.dpi),
-            px(450, a.dpi),
-            px(72, a.dpi),
-            px(36, a.dpi),
-        ));
-    }
-    for i in 0..4 {
-        frames.push(g::rect(
-            px(328 + i * settings_width, a.dpi),
-            px(h - 160, a.dpi),
-            px(settings_width - 8, a.dpi),
-            px(36, a.dpi),
-        ));
-    }
+    // Showing/hiding the nonclient scrollbar changes the usable width synchronously.
+    GetClientRect(a.manager, &mut r);
+    let layout = crate::manager_layout::ManagerLayout::new(
+        r.right * 96 / a.dpi as i32,
+        actual_h,
+        a.advanced,
+    );
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
-        v.input_frames = frames;
-        v.advanced = a.advanced;
         v.dpi = a.dpi;
+        v.advanced = a.advanced;
         v.scroll = a.scroll;
+        v.input_frames = layout
+            .frames
+            .iter()
+            .map(|r| {
+                g::rect(
+                    px(r.x, a.dpi),
+                    px(r.y, a.dpi),
+                    px(r.w, a.dpi),
+                    px(r.h, a.dpi),
+                )
+            })
+            .collect();
     });
-    for (id, x, y, width, height) in positions.drain(..) {
-        MoveWindow(
+    for (id, r, fixed) in layout.controls {
+        let y = if fixed { r.y } else { r.y - a.scroll };
+        let advanced = ![124, 125, 304, 305].contains(&id) || a.advanced;
+        let visible = advanced && (fixed || y >= 66);
+        SetWindowPos(
             handle(a, id),
-            px(x, a.dpi),
-            px(y - a.scroll, a.dpi),
-            px(width.max(1), a.dpi),
-            px(height, a.dpi),
-            1,
+            null_mut(),
+            px(r.x, a.dpi),
+            px(y, a.dpi),
+            px(r.w.max(1), a.dpi),
+            px(r.h, a.dpi),
+            SWP_NOZORDER
+                | SWP_NOACTIVATE
+                | SWP_NOREDRAW
+                | if visible {
+                    SWP_SHOWWINDOW
+                } else {
+                    SWP_HIDEWINDOW
+                },
         );
     }
-    for id in [124, 125, 304, 305] {
-        ShowWindow(handle(a, id), if a.advanced { SW_SHOW } else { SW_HIDE });
+    SendMessageW(handle(a, 110), LB_SETITEMHEIGHT, 0, px(44, a.dpi) as isize);
+    update_preview_caption(a);
+    // A full subtree invalidation prevents Win32's valid-pixel copies from leaving
+    // moved owner-drawn controls or a previous preview behind after scrolling.
+    RedrawWindow(
+        a.manager,
+        null(),
+        null_mut(),
+        RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+    );
+}
+unsafe fn ensure_sources(a: &mut App) {
+    let request = px(64, a.dpi);
+    if a.source_request == request && a.sources.len() == a.config.entries.len() {
+        return;
     }
-    SendMessageW(handle(a, 110), LB_SETITEMHEIGHT, 0, px(48, a.dpi) as isize);
-    InvalidateRect(a.manager, null(), 0);
+    a.sources = a
+        .config
+        .entries
+        .iter()
+        .map(|e| icons::load(e, request))
+        .collect();
+    a.source_request = request;
+}
+unsafe fn derived_icons(a: &App, size: i32) -> Vec<Option<Rc<Bitmap>>> {
+    a.sources
+        .iter()
+        .map(|p| p.as_ref().and_then(|p| p.fit(size as usize).bitmap()))
+        .collect()
 }
 unsafe fn ensure_icons(a: &mut App, size: i32) {
     if !a.cache_dirty && a.cache_size == size {
         return;
     }
-    a.icons = a
-        .config
-        .entries
-        .iter()
-        .map(|e| icons::load(e, size).and_then(|p| p.bitmap()))
-        .collect();
+    a.icons = if !a.sources.is_empty()
+        && a.sources.len() == a.config.entries.len()
+        && a.source_request >= size
+    {
+        derived_icons(a, size)
+    } else {
+        a.config
+            .entries
+            .iter()
+            .map(|e| icons::load(e, size).and_then(|p| p.bitmap()))
+            .collect()
+    };
     a.cache_size = size;
     a.cache_dirty = false;
     VIEW.with(|v| v.borrow_mut().popup_icons = a.icons.clone());
 }
+unsafe fn preview_grid(a: &App) -> Grid {
+    let mut monitor: MONITORINFO = zeroed();
+    monitor.cbSize = size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(
+        MonitorFromWindow(a.manager, MONITOR_DEFAULTTONEAREST),
+        &mut monitor,
+    );
+    Grid::new(
+        &a.draft,
+        a.config.entries.len(),
+        a.dpi,
+        monitor.rcWork.right - monitor.rcWork.left,
+        monitor.rcWork.bottom - monitor.rcWork.top,
+    )
+}
+unsafe fn preview_transform(a: &App) -> PreviewTransform {
+    let mut r: RECT = zeroed();
+    GetClientRect(handle(a, 160), &mut r);
+    PreviewTransform::fit(a.draft_grid, r.right, r.bottom, px(8, a.dpi))
+}
+unsafe fn update_preview_caption(a: &App) {
+    if a.controls.is_empty() {
+        return;
+    }
+    let pages = a
+        .config
+        .entries
+        .len()
+        .max(1)
+        .div_ceil(a.draft_grid.capacity().max(1));
+    let zoom = preview_transform(a).percent();
+    SetWindowTextW(
+        handle(a, 351),
+        wide(&format!("{} / {} · {}%", a.preview_page + 1, pages, zoom)).as_ptr(),
+    );
+    EnableWindow(handle(a, 154), (a.preview_page > 0) as i32);
+    EnableWindow(handle(a, 155), (a.preview_page + 1 < pages) as i32);
+    VIEW.with(|v| v.borrow_mut().preview_zoom = zoom);
+}
+unsafe fn update_preview(a: &mut App) {
+    if a.controls.is_empty() {
+        return;
+    }
+    ensure_sources(a);
+    let size = px(a.draft.icon_size as i32, a.dpi);
+    if a.draft_icon_size != size || a.draft_icons.len() != a.config.entries.len() {
+        a.draft_icons = if !a.cache_dirty && a.cache_size == size {
+            a.icons.clone()
+        } else {
+            derived_icons(a, size)
+        };
+        a.draft_icon_size = size;
+    }
+    a.draft_grid = preview_grid(a);
+    let max = a.config.entries.len().saturating_sub(1) / a.draft_grid.capacity().max(1);
+    a.preview_page = a.preview_page.min(max);
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        v.draft_grid = a.draft_grid;
+        v.draft_icons = a.draft_icons.clone();
+        v.draft_opacity = a.draft.opacity;
+        v.preview_page = a.preview_page;
+        v.preview_hover = a.preview_hover;
+    });
+    update_preview_caption(a);
+    InvalidateRect(handle(a, 160), null(), 0);
+}
+unsafe fn read_settings(a: &App) -> Option<LauncherSettings> {
+    let v: Option<Vec<u32>> = (140..144)
+        .map(|i| text(handle(a, i)).parse().ok())
+        .collect();
+    let v = v?;
+    let settings = LauncherSettings {
+        icon_size: v[0],
+        max_columns: v[1],
+        cell_size: v[2],
+        opacity: v[3],
+    };
+    settings.valid().then_some(settings)
+}
+unsafe fn edit_settings(a: &mut App) {
+    if let Some(settings) = read_settings(a) {
+        a.draft = settings;
+        a.preview_hover = None;
+        update_preview(a);
+        status(a, tr(T::DraftHint));
+    }
+}
 unsafe fn refresh(a: &mut App) {
     if !a.controls.is_empty() {
+        ensure_sources(a);
         ensure_icons(a, px(a.config.launcher.icon_size as i32, a.dpi));
-        let list_icons = a
-            .config
-            .entries
-            .iter()
-            .map(|e| icons::load(e, px(24, a.dpi)).and_then(|p| p.bitmap()))
-            .collect();
+        let list_icons = derived_icons(a, px(24, a.dpi));
         VIEW.with(|v| {
             let mut v = v.borrow_mut();
             v.names = a.config.entries.iter().map(|e| e.name.clone()).collect();
@@ -591,6 +811,9 @@ unsafe fn refresh(a: &mut App) {
             .selected
             .unwrap_or(0)
             .min(a.config.entries.len().saturating_sub(1));
+        a.draft_icons.clear();
+        a.draft_icon_size = 0;
+        update_preview(a);
         select(
             a,
             if a.config.entries.is_empty() {
@@ -622,9 +845,9 @@ unsafe fn select(a: &mut App, index: Option<usize>) {
         SetWindowTextW(handle(a, 120 + i), wide(value).as_ptr());
     }
     let preview = index
-        .and_then(|i| a.config.entries.get(i))
-        .and_then(|e| icons::load(e, px(48, a.dpi)))
-        .and_then(|p| p.bitmap());
+        .and_then(|i| a.sources.get(i))
+        .and_then(|p| p.as_ref())
+        .and_then(|p| p.fit(px(40, a.dpi) as usize).bitmap());
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         v.preview = preview;
@@ -636,6 +859,10 @@ unsafe fn select(a: &mut App, index: Option<usize>) {
         index.map_or(usize::MAX, |i| i),
         0,
     );
+    if let Some(i) = index {
+        a.preview_page = i / a.draft_grid.capacity().max(1);
+        update_preview(a);
+    }
     InvalidateRect(a.manager, null(), 0);
 }
 unsafe fn hide_popup(a: &mut App) {
@@ -645,18 +872,34 @@ unsafe fn hide_popup(a: &mut App) {
     a.hover = None;
 }
 unsafe fn hide_manager(a: &mut App) {
+    cancel_drag(a, false);
     end_capture(a);
     ShowWindow(a.manager, SW_HIDE);
+    if !a.manager_tooltip.is_null() {
+        DestroyWindow(a.manager_tooltip);
+        a.manager_tooltip = null_mut();
+    }
+    a.manager_tips.clear();
     for (_, h) in std::mem::take(&mut a.controls) {
         DestroyWindow(h);
     }
+    a.sources.clear();
+    a.sources.shrink_to_fit();
+    a.source_request = 0;
+    a.draft_icons.clear();
+    a.draft_icons.shrink_to_fit();
+    a.draft_icon_size = 0;
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         v.preview = None;
         v.list_icons.clear();
         v.list_icons.shrink_to_fit();
+        v.draft_icons.clear();
+        v.draft_icons.shrink_to_fit();
         v.theme = None;
         v.input_frames.clear();
+        v.drag_from = None;
+        v.insertion = None;
     });
 }
 unsafe fn show_manager(a: &mut App) {
@@ -698,7 +941,7 @@ unsafe fn toggle(a: &mut App) {
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         v.grid = a.grid;
-        v.opacity = (a.config.launcher.opacity * 255 / 100) as u8;
+        v.opacity = a.config.launcher.opacity;
         v.popup_dpi = dpi;
         v.page = 0;
         v.hover = None;
@@ -729,6 +972,9 @@ unsafe fn add_paths(a: &mut App, paths: Vec<String>) {
     }
     a.selected = a.config.entries.len().checked_sub(1);
     a.cache_dirty = true;
+    a.sources.clear();
+    a.source_request = 0;
+    a.draft_icon_size = 0;
     refresh(a);
     persist(a);
     if !failed.is_empty() {
@@ -741,6 +987,9 @@ unsafe fn remove_entry(a: &mut App, index: usize) {
     }
     a.config.entries.remove(index);
     a.cache_dirty = true;
+    a.sources.clear();
+    a.source_request = 0;
+    a.draft_icon_size = 0;
     a.selected = index.checked_sub(1);
     refresh(a);
     persist(a);
@@ -761,150 +1010,236 @@ unsafe fn draw_manager(hwnd: HWND) {
             let dpi = v.dpi;
             let s = |n| px(n, dpi);
             let w = r.right * 96 / dpi as i32;
-            let h = (r.bottom * 96 / dpi as i32).max(800);
+            let h = r.bottom * 96 / dpi as i32;
+            let m = crate::manager_layout::ManagerLayout::new(w, h, v.advanced);
+            let label = |key| v.language.text(key);
             g::fill(dc, r, g::BG);
-            SetViewportOrgEx(dc, 0, -s(v.scroll), null_mut());
-            g::label(
+            g::rounded(
                 dc,
-                t.title,
-                "Porta",
-                g::rect(s(28), s(22), s(130), s(40)),
-                g::TEXT,
-                DT_SINGLELINE,
+                g::rect(s(16), s(68), s(216), s(h - 84)),
+                g::PANEL,
+                g::PANEL,
+                s(10),
             );
-            g::label(
-                dc,
-                t.small,
-                "アプリを、手元から。",
-                g::rect(s(156), s(39), s(150), s(22)),
-                g::MUTED,
-                DT_SINGLELINE,
-            );
-            g::label(
-                dc,
-                t.small,
-                &v.status,
-                g::rect(s(328), s(39), s(w - 360), s(28)),
-                g::MUTED,
-                DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
-            for panel in [
-                g::rect(24, 88, 260, h - 112),
-                g::rect(308, 88, w - 332, h - 330),
-                g::rect(308, h - 218, w - 332, 132),
-                g::rect(308, h - 74, w - 332, 50),
-            ] {
-                g::rounded(
-                    dc,
-                    g::rect(
-                        s(panel.left),
-                        s(panel.top),
-                        s(panel.right - panel.left),
-                        s(panel.bottom - panel.top),
-                    ),
-                    g::PANEL,
-                    g::PANEL,
-                    s(10),
-                );
-            }
             g::label(
                 dc,
                 t.heading,
-                "アプリ",
-                g::rect(s(40), s(106), s(160), s(24)),
+                label(T::Apps),
+                g::rect(s(30), s(82), s(128), s(22)),
                 g::TEXT,
                 DT_SINGLELINE,
             );
             g::label(
                 dc,
                 t.small,
-                &format!("{} 件", v.names.len()),
-                g::rect(s(204), s(108), s(56), s(22)),
+                &v.names.len().to_string(),
+                g::rect(s(174), s(84), s(44), s(20)),
                 g::MUTED,
-                DT_RIGHT | DT_SINGLELINE,
+                DT_SINGLELINE | DT_RIGHT,
             );
-            let drop = g::rect(s(40), s(h - 140), s(220), s(56));
-            g::rounded(dc, drop, g::INPUT, g::BORDER, s(6));
+            g::rounded(
+                dc,
+                g::rect(s(28), s(h - 126), s(192), s(50)),
+                g::INPUT,
+                g::BORDER,
+                s(6),
+            );
             g::label(
                 dc,
                 t.small,
-                "＋  ここにドロップ",
-                g::rect(s(48), s(h - 132), s(204), s(22)),
+                label(T::DropHere),
+                g::rect(s(32), s(h - 120), s(184), s(20)),
                 g::TEXT,
                 DT_CENTER | DT_SINGLELINE,
             );
             g::label(
                 dc,
                 t.small,
-                "ファイル・ショートカット・フォルダ",
-                g::rect(s(44), s(h - 110), s(212), s(18)),
+                label(T::DropTypes),
+                g::rect(s(32), s(h - 100), s(184), s(18)),
                 g::MUTED,
                 DT_CENTER | DT_SINGLELINE,
-            );
-            if let Some(icon) = &v.preview {
-                icon.draw(
-                    dc,
-                    s(328) + (s(56) - icon.width) / 2,
-                    s(108) + (s(56) - icon.height) / 2,
-                );
-            } else {
-                g::rounded(
-                    dc,
-                    g::rect(s(328), s(108), s(56), s(56)),
-                    g::INPUT,
-                    g::BORDER,
-                    s(8),
-                );
-            }
-            g::label(
-                dc,
-                t.small,
-                "アプリの詳細",
-                g::rect(s(400), s(110), s(w - 456), s(20)),
-                g::MUTED,
-                DT_SINGLELINE,
-            );
-            let name = v
-                .selected
-                .and_then(|i| v.names.get(i))
-                .map(String::as_str)
-                .unwrap_or("アプリを追加してください");
-            g::label(
-                dc,
-                t.heading,
-                name,
-                g::rect(s(400), s(136), s(w - 456), s(28)),
-                g::TEXT,
-                DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
-            for frame in &v.input_frames {
-                g::rounded(dc, *frame, g::INPUT, g::BORDER, s(6));
-            }
-            g::label(
-                dc,
-                t.heading,
-                "ランチャー",
-                g::rect(s(328), s(h - 202), s(180), s(22)),
-                g::TEXT,
-                DT_SINGLELINE,
-            );
-            g::label(
-                dc,
-                t.small,
-                "ホットキー",
-                g::rect(s(328), s(h - 58), s(170), s(22)),
-                g::MUTED,
-                DT_SINGLELINE,
             );
             if v.names.is_empty() {
                 g::label(
                     dc,
                     t.small,
-                    "下のボタンから追加できます",
-                    g::rect(s(48), s(168), s(212), s(48)),
+                    label(T::EmptyApps),
+                    g::rect(s(36), s(150), s(176), s(48)),
                     g::MUTED,
                     DT_CENTER | DT_WORDBREAK,
                 );
+            }
+            let saved = SaveDC(dc);
+            IntersectClipRect(dc, s(242), s(66), r.right - s(12), r.bottom);
+            SetViewportOrgEx(dc, 0, -s(v.scroll), null_mut());
+            for panel in [m.editor, m.launcher] {
+                g::rounded(
+                    dc,
+                    g::rect(s(panel.x), s(panel.y), s(panel.w), s(panel.h)),
+                    g::PANEL,
+                    g::PANEL,
+                    s(10),
+                );
+            }
+            if let Some(icon) = &v.preview {
+                icon.draw(
+                    dc,
+                    s(m.icon.x) + (s(m.icon.w) - icon.width) / 2,
+                    s(m.icon.y) + (s(m.icon.h) - icon.height) / 2,
+                );
+            } else {
+                g::rounded(
+                    dc,
+                    g::rect(s(m.icon.x), s(m.icon.y), s(m.icon.w), s(m.icon.h)),
+                    g::INPUT,
+                    g::BORDER,
+                    s(6),
+                );
+            }
+            for frame in &v.input_frames {
+                g::rounded(dc, *frame, g::INPUT, g::BORDER, s(5));
+            }
+            g::label(
+                dc,
+                t.heading,
+                label(T::Preview),
+                g::rect(s(264), s(m.launcher.y + 8), s(260), s(22)),
+                g::TEXT,
+                DT_SINGLELINE,
+            );
+            g::label(
+                dc,
+                t.small,
+                label(T::PreviewHint),
+                g::rect(
+                    s(264),
+                    s(m.canvas.y + m.canvas.h + 62),
+                    s(m.canvas.w),
+                    s(18),
+                ),
+                g::MUTED,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            RestoreDC(dc, saved);
+            g::fill(dc, g::rect(0, 0, r.right, s(44)), g::BG);
+            g::label(
+                dc,
+                t.title,
+                "Porta",
+                g::rect(s(20), s(10), s(170), s(36)),
+                g::TEXT,
+                DT_SINGLELINE,
+            );
+        });
+    }
+    EndPaint(hwnd, &ps);
+}
+unsafe fn draw_preview(hwnd: HWND) {
+    let mut ps: PAINTSTRUCT = zeroed();
+    let target = BeginPaint(hwnd, &mut ps);
+    let mut r: RECT = zeroed();
+    GetClientRect(hwnd, &mut r);
+    if let Some(frame) = Frame::new(target, r.right, r.bottom) {
+        let dc = frame.dc;
+        VIEW.with(|v| {
+            let v = v.borrow();
+            let tile = px(12, v.dpi).max(1);
+            let dark = CreateSolidBrush(g::rgb(0x292c33));
+            let light = CreateSolidBrush(g::rgb(0x363a44));
+            let mut y = 0;
+            while y < r.bottom {
+                let mut x = 0;
+                while x < r.right {
+                    FillRect(
+                        dc,
+                        &g::rect(x, y, tile, tile),
+                        if (x / tile + y / tile) % 2 == 0 {
+                            dark
+                        } else {
+                            light
+                        },
+                    );
+                    x += tile;
+                }
+                y += tile;
+            }
+            DeleteObject(dark);
+            DeleteObject(light);
+            if v.names.is_empty() {
+                if let Some(t) = &v.theme {
+                    g::label(
+                        dc,
+                        t.small,
+                        v.language.text(T::EmptyPreview),
+                        r,
+                        g::MUTED,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    );
+                }
+                return;
+            }
+            let grid = v.draft_grid;
+            let transform = PreviewTransform::fit(grid, r.right, r.bottom, px(8, v.dpi));
+            let hover = v.drag_from.or(v.preview_hover);
+            let pixels = crate::scene::render(
+                grid,
+                &v.draft_icons,
+                v.preview_page,
+                hover,
+                v.draft_opacity,
+                v.dpi,
+            );
+            let image = pixels.fit(transform.width.max(transform.height) as usize);
+            if let Some(bitmap) = image.bitmap() {
+                bitmap.draw(dc, transform.x, transform.y);
+            }
+            if let Some(from) = v.drag_from {
+                let start = v.preview_page * grid.capacity();
+                if from >= start && from < start + grid.capacity() {
+                    let local = from - start;
+                    let (x, y) = transform.screen(
+                        grid.pad + (local % grid.columns) as i32 * grid.cell,
+                        grid.pad + (local / grid.columns) as i32 * grid.cell,
+                    );
+                    let (endx, endy) = transform.screen(
+                        grid.pad + (local % grid.columns + 1) as i32 * grid.cell,
+                        grid.pad + (local / grid.columns + 1) as i32 * grid.cell,
+                    );
+                    g::outline(
+                        dc,
+                        g::rect(x + 1, y + 1, (endx - x - 2).max(1), (endy - y - 2).max(1)),
+                        g::ACCENT,
+                        px(5, v.dpi),
+                        2,
+                    );
+                }
+            }
+            if let (Some(from), Some(point)) = (v.drag_from, v.drag_point) {
+                if let Some(Some(icon)) = v.draft_icons.get(from) {
+                    let source = icons::Pixels {
+                        width: icon.width as usize,
+                        height: icon.height as usize,
+                        bytes: icon.pixels().to_vec(),
+                    };
+                    let mut ghost = source.fit(
+                        (icon.width.max(icon.height) * transform.width / grid.width.max(1)).max(1)
+                            as usize,
+                    );
+                    for byte in &mut ghost.bytes {
+                        *byte = (*byte as u32 * 180 / 255) as u8;
+                    }
+                    if let Some(bitmap) = ghost.bitmap() {
+                        bitmap.draw(dc, point.0 - bitmap.width / 2, point.1 - bitmap.height / 2);
+                    }
+                }
+            }
+            if let Some(insert) = v.insertion.filter(|i| i.height > 0) {
+                let (x, y) = transform.screen(insert.x, insert.y);
+                let (_, bottom) = transform.screen(insert.x, insert.y + insert.height);
+                g::fill(dc, g::rect(x - 1, y, 3, (bottom - y).max(2)), g::ACCENT);
+                g::fill(dc, g::rect(x - 4, y, 9, 3), g::ACCENT);
+                g::fill(dc, g::rect(x - 4, bottom - 3, 9, 3), g::ACCENT);
             }
         });
     }
@@ -916,43 +1251,19 @@ unsafe fn draw_popup(hwnd: HWND) {
     let mut r: RECT = zeroed();
     GetClientRect(hwnd, &mut r);
     let (width, height) = (r.right.max(1), r.bottom.max(1));
-    let pixels = VIEW.with(|v| {
-        let v = v.borrow();
-        let grid = v.grid;
-        let start = v.page * grid.capacity();
-        let mut sprites = vec![];
-        let mut hover = None;
-        for (n, index) in (start..v.popup_icons.len().min(start + grid.capacity())).enumerate() {
-            let x = grid.pad + (n % grid.columns) as i32 * grid.cell;
-            let y = grid.pad + (n / grid.columns) as i32 * grid.cell;
-            if v.hover == Some(index) {
-                let inset = (grid.cell / 16).max(2);
-                hover = Some([
-                    x + inset,
-                    y + inset,
-                    x + grid.cell - inset,
-                    y + grid.cell - inset,
-                ]);
-            }
-            if let Some(icon) = &v.popup_icons[index] {
-                sprites.push(crate::composite::Sprite {
-                    x: x + (grid.cell - icon.width) / 2,
-                    y: y + (grid.cell - icon.height) / 2,
-                    width: icon.width as usize,
-                    height: icon.height as usize,
-                    pixels: icon.pixels(),
-                });
-            }
-        }
-        crate::composite::compose(
-            width as usize,
-            height as usize,
-            px(10, v.popup_dpi.max(96)),
-            v.opacity,
-            hover,
-            &sprites,
-        )
-    });
+    let pixels = VIEW
+        .with(|v| {
+            let v = v.borrow();
+            crate::scene::render(
+                v.grid,
+                &v.popup_icons,
+                v.page,
+                v.hover,
+                v.opacity,
+                v.popup_dpi,
+            )
+        })
+        .bytes;
     if let Some(bitmap) = Bitmap::from_pixels(width, height, &pixels) {
         let dc = CreateCompatibleDC(null_mut());
         if !dc.is_null() {
@@ -1042,6 +1353,41 @@ unsafe fn draw_item(item: &DRAWITEMSTRUCT) {
                     DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
                 );
             }
+            if v.drag_from == Some(index) {
+                g::outline(
+                    dc,
+                    g::rect(
+                        r.left + s(4),
+                        r.top + s(3),
+                        r.right - r.left - s(8),
+                        r.bottom - r.top - s(6),
+                    ),
+                    g::ACCENT,
+                    s(6),
+                    2,
+                );
+            }
+            if let Some(insert) = v.insertion {
+                if insert.gap == index {
+                    g::fill(
+                        dc,
+                        g::rect(r.left + s(6), r.top, r.right - r.left - s(12), s(2).max(2)),
+                        g::ACCENT,
+                    );
+                }
+                if insert.gap == index + 1 {
+                    g::fill(
+                        dc,
+                        g::rect(
+                            r.left + s(6),
+                            r.bottom - s(2).max(2),
+                            r.right - r.left - s(12),
+                            s(2).max(2),
+                        ),
+                        g::ACCENT,
+                    );
+                }
+            }
             return;
         }
         g::fill(dc, r, g::PANEL);
@@ -1079,7 +1425,7 @@ unsafe fn file_picker(a: &mut App) {
     o.hwndOwner = a.manager;
     o.lpstrFile = b.as_mut_ptr();
     o.nMaxFile = b.len() as u32;
-    let filter = wide("アプリ・ショートカット\0*.exe;*.lnk;*.url\0すべて\0*.*\0");
+    let filter = wide(tr(T::FileFilter));
     o.lpstrFilter = filter.as_ptr();
     o.Flags = OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_NOCHANGEDIR;
     if GetOpenFileNameW(&mut o) != 0 {
@@ -1100,7 +1446,7 @@ unsafe fn file_picker(a: &mut App) {
     }
 }
 unsafe fn folder_picker(a: &mut App) {
-    let title = wide("登録するフォルダを選択してください");
+    let title = wide(tr(T::FolderPicker));
     let mut info: BROWSEINFOW = zeroed();
     info.hwndOwner = a.manager;
     info.lpszTitle = title.as_ptr();
@@ -1125,7 +1471,7 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
         102 => {
             let path = text(handle(a, 121));
             if path.is_empty() {
-                status(a, "対象パスを入力してください。")
+                status(a, tr(T::NeedPath))
             } else {
                 add_paths(a, vec![path]);
             }
@@ -1139,12 +1485,12 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
                 let name = text(handle(a, 120));
                 let target = text(handle(a, 121));
                 if name.trim().is_empty() || target.trim().is_empty() {
-                    status(a, "表示名と対象パスを入力してください。");
+                    status(a, tr(T::NeedNamePath));
                     return;
                 }
                 let icon_number = text(handle(a, 125));
                 let Ok(index) = icon_number.parse::<i32>() else {
-                    status(a, "アイコン番号は整数で指定してください。");
+                    status(a, tr(T::NeedIconIndex));
                     return;
                 };
                 let source_path = a.config.entries[i].source_path.clone();
@@ -1158,10 +1504,13 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
                     source_path,
                 };
                 a.cache_dirty = true;
+                a.sources.clear();
+                a.source_request = 0;
+                a.draft_icon_size = 0;
                 refresh(a);
                 persist(a);
             } else {
-                status(a, "編集するアプリを一覧から選択してください。");
+                status(a, tr(T::NeedSelection));
             }
         }
         104 => {
@@ -1170,34 +1519,19 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
                 return;
             }
             if let Some(i) = a.selected {
-                if MessageBoxW(
-                    a.manager,
-                    wide("選択したアプリを登録から削除しますか？\n元のファイルは削除されません。")
-                        .as_ptr(),
-                    wide("Porta").as_ptr(),
-                    MB_YESNO | MB_ICONQUESTION,
-                ) == IDYES
-                {
+                if crate::dialog::show(a.manager, tr(T::DeleteConfirm), true) {
                     remove_entry(a, i);
                 }
             }
         }
         105 | 106 => {
-            if !a.writable {
-                persist(a);
-                return;
-            }
             if let Some(i) = a.selected {
-                let j = if id == 105 {
+                let gap = if id == 105 {
                     i.saturating_sub(1)
                 } else {
-                    (i + 1).min(a.config.entries.len() - 1)
+                    (i + 2).min(a.config.entries.len())
                 };
-                a.config.entries.swap(i, j);
-                a.cache_dirty = true;
-                a.selected = Some(j);
-                refresh(a);
-                persist(a);
+                apply_reorder(a, i, gap);
             }
         }
         109 => {
@@ -1205,9 +1539,9 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
             SetWindowTextW(
                 handle(a, 109),
                 wide(if a.advanced {
-                    "詳細設定 ▾"
+                    tr(T::DetailsOpen)
                 } else {
-                    "詳細設定 ▸"
+                    tr(T::DetailsClosed)
                 })
                 .as_ptr(),
             );
@@ -1244,7 +1578,7 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
             );
             if a.hook.is_null() {
                 HOOK_CAPTURE.with(|s| s.set(None));
-                status(a, "キー入力を開始できません。もう一度お試しください。");
+                status(a, tr(T::CaptureFailed));
                 return;
             }
             a.capturing = true;
@@ -1253,51 +1587,102 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
                 wide("PortaCapture").as_ptr(),
                 1usize as HANDLE,
             );
-            SetWindowTextW(handle(a, 107), wide("キーを押してください…").as_ptr());
+            SetWindowTextW(handle(a, 107), wide(tr(T::CaptureWaiting)).as_ptr());
             VIEW.with(|v| v.borrow_mut().capturing = true);
             SetFocus(handle(a, 107));
-            status(
-                a,
-                "キーの組み合わせを押してください。Escでキャンセルします。",
-            );
+            status(a, tr(T::CaptureGuide));
         }
         110 if notification == LBN_SELCHANGE as usize => {
             let i = SendMessageW(handle(a, 110), LB_GETCURSEL, 0, 0);
             select(a, (i >= 0).then_some(i as usize));
         }
+
+        140..=143 if notification == EN_CHANGE as usize => edit_settings(a),
         150 => {
             if !a.writable {
                 persist(a);
                 return;
             }
-            let values: Option<Vec<u32>> = (140..144)
-                .map(|i| text(handle(a, i)).parse().ok())
-                .collect();
-            let Some(v) = values else {
-                status(a, "ランチャー設定には数値を入力してください。");
+            let Some(settings) = read_settings(a) else {
+                status(a, tr(T::InvalidSettings));
                 return;
             };
-            if !(16..=64).contains(&v[0])
-                || !(1..=12).contains(&v[1])
-                || !(v[0] + 8..=96).contains(&v[2])
-                || !(40..=100).contains(&v[3])
-            {
-                status(a,"アイコン16–64 / 列1–12 / セルはアイコン+8〜96 / 不透明度40–100で指定してください。");
-                return;
-            }
-            a.cache_dirty |= a.config.launcher.icon_size != v[0];
-            a.config.launcher = crate::config::LauncherSettings {
-                icon_size: v[0],
-                max_columns: v[1],
-                cell_size: v[2],
-                opacity: v[3],
-            };
-            let visible = IsWindowVisible(a.popup) != 0;
-            if visible {
+            a.draft = settings.clone();
+            update_preview(a);
+            a.config.launcher = settings;
+            a.icons = a.draft_icons.clone();
+            a.cache_size = a.draft_icon_size;
+            a.cache_dirty = false;
+            VIEW.with(|v| v.borrow_mut().popup_icons = a.icons.clone());
+            if IsWindowVisible(a.popup) != 0 {
                 hide_popup(a);
                 toggle(a);
             }
             persist(a);
+        }
+        151 => {
+            end_capture(a);
+            let mut r: RECT = zeroed();
+            GetWindowRect(handle(a, 151), &mut r);
+            let menu = CreatePopupMenu();
+            for (id, lang, key) in [
+                (152, Language::Ja, T::Japanese),
+                (153, Language::En, T::English),
+            ] {
+                AppendMenuW(
+                    menu,
+                    MF_STRING
+                        | if a.config.language == lang {
+                            MF_CHECKED
+                        } else {
+                            0
+                        },
+                    id,
+                    wide(tr(key)).as_ptr(),
+                );
+            }
+            let chosen = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_LEFTALIGN,
+                r.left,
+                r.bottom,
+                0,
+                a.manager,
+                null(),
+            );
+            DestroyMenu(menu);
+            if chosen != 0 {
+                PostMessageW(a.manager, WM_COMMAND, chosen as usize, 0);
+            }
+        }
+        152 => change_language(a, Language::Ja),
+        153 => change_language(a, Language::En),
+        154 => change_page(a, -1),
+        155 => change_page(a, 1),
+        170..=177 => {
+            let index = (id - 170) / 2;
+            let mut values = [
+                a.draft.icon_size,
+                a.draft.max_columns,
+                a.draft.cell_size,
+                a.draft.opacity,
+            ];
+            let step = [4, 1, 4, 5][index];
+            values[index] = if id % 2 == 0 {
+                values[index].saturating_sub(step)
+            } else {
+                values[index] + step
+            };
+            a.draft = LauncherSettings {
+                icon_size: values[0],
+                max_columns: values[1],
+                cell_size: values[2],
+                opacity: values[3],
+            };
+            a.draft.normalize();
+            write_settings(a);
+            update_preview(a);
+            status(a, tr(T::DraftHint));
         }
         _ => (),
     }
@@ -1351,8 +1736,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     g::TEXT
                 },
             );
+            let is_status = msg == WM_CTLCOLORSTATIC && GetDlgCtrlID(l as HWND) == 350;
             let color = if msg == WM_CTLCOLOREDIT {
                 g::INPUT
+            } else if is_status {
+                g::BG
             } else {
                 g::PANEL
             };
@@ -1361,6 +1749,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 v.borrow().theme.as_ref().map(|t| {
                     if msg == WM_CTLCOLOREDIT {
                         t.input
+                    } else if is_status {
+                        t.bg
                     } else {
                         t.panel
                     }
@@ -1373,12 +1763,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_ERASEBKGND => return 1,
         WM_MEASUREITEM => {
             let item = &mut *(l as *mut MEASUREITEMSTRUCT);
-            item.itemHeight = VIEW.with(|v| px(48, v.borrow().dpi.max(96))) as u32;
+            item.itemHeight = VIEW.with(|v| px(44, v.borrow().dpi.max(96))) as u32;
             return 1;
         }
         WM_PAINT => {
             let is_popup = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize != 0;
-            if is_popup {
+            if GetDlgCtrlID(hwnd) == 160 {
+                draw_preview(hwnd)
+            } else if is_popup {
                 draw_popup(hwnd)
             } else {
                 draw_manager(hwnd)
@@ -1387,9 +1779,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_GETMINMAXINFO => {
             let dpi = GetDpiForWindow(hwnd).max(96);
+            if GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD as isize != 0 {
+                return DefWindowProcW(hwnd, msg, w, l);
+            }
             let info = &mut *(l as *mut MINMAXINFO);
             info.ptMinTrackSize = POINT {
-                x: px(800, dpi),
+                x: px(760, dpi),
                 y: px(520, dpi),
             };
             return 0;
@@ -1398,10 +1793,61 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     }
     let handled = APP.with(|state| {
         let Ok(mut slot) = state.try_borrow_mut() else {
-            return None;
+            return (msg == WM_CLOSE).then_some(0);
         };
         let Some(a) = slot.as_mut() else { return None };
         let popup = hwnd == a.popup;
+        let preview = GetDlgCtrlID(hwnd) == 160;
+        if preview {
+            let (x, y) = (l as u16 as i16 as i32, (l >> 16) as u16 as i16 as i32);
+            match msg {
+                WM_GETDLGCODE if a.drag.is_some() => return Some(DLGC_WANTALLKEYS as isize),
+                WM_LBUTTONDOWN => {
+                    begin_drag(a, Source::Preview, x, y);
+                    return Some(0);
+                }
+                WM_MOUSEMOVE => {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut track);
+                    if a.drag.is_some() {
+                        drag_move(a, Source::Preview, x, y)
+                    } else {
+                        preview_hover(a, x, y)
+                    }
+                    return Some(0);
+                }
+                WM_LBUTTONUP if a.drag.is_some() => {
+                    end_drag(a, Source::Preview, x, y);
+                    return Some(0);
+                }
+                WM_KEYDOWN if w == VK_ESCAPE as usize => {
+                    cancel_drag(a, true);
+                    return Some(0);
+                }
+                WM_CAPTURECHANGED if a.drag.is_some() => {
+                    cancel_drag(a, true);
+                    return Some(0);
+                }
+                WM_MOUSEWHEEL => {
+                    change_page(a, if (w >> 16) as u16 as i16 > 0 { -1 } else { 1 });
+                    return Some(0);
+                }
+                MOUSE_LEAVE => {
+                    if a.drag.is_none() {
+                        a.preview_hover = None;
+                        VIEW.with(|v| v.borrow_mut().preview_hover = None);
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                    return Some(0);
+                }
+                _ => (),
+            }
+        }
         if msg == a.taskbar {
             tray(a.manager, NIM_ADD);
             return Some(0);
@@ -1436,15 +1882,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             CANCEL_CAPTURE => {
                 if a.capturing {
                     end_capture(a);
-                    status(a, "ホットキーの変更をキャンセルしました。");
+                    status(a, tr(T::Cancelled));
                 }
                 Some(0)
             }
-            WM_SIZE if !popup => {
+            WM_SIZE if hwnd == a.manager => {
+                cancel_drag(a, false);
                 layout_manager(a);
                 Some(0)
             }
-            WM_VSCROLL if !popup => {
+            WM_VSCROLL if hwnd == a.manager => {
                 let mut si: SCROLLINFO = zeroed();
                 si.cbSize = size_of::<SCROLLINFO>() as u32;
                 si.fMask = SIF_ALL;
@@ -1460,13 +1907,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 layout_manager(a);
                 Some(0)
             }
-            WM_MOUSEWHEEL if !popup => {
+            WM_MOUSEWHEEL if hwnd == a.manager => {
                 a.scroll -= ((w >> 16) as u16 as i16 as i32) / 120 * 48;
                 layout_manager(a);
                 Some(0)
             }
             WM_DPICHANGED => {
-                if !popup {
+                if hwnd == a.manager {
+                    cancel_drag(a, false);
                     sync_dpi(a, (w & 0xffff) as u32);
                     let r = &*(l as *const RECT);
                     SetWindowPos(
@@ -1565,15 +2013,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     if execute(&a.config.entries[i], hwnd) {
                         hide_popup(a)
                     } else {
-                        message(
-                            hwnd,
-                            "起動できません。対象の存在と関連付けを確認してください。",
-                        );
+                        message(hwnd, tr(T::LaunchFailed));
                     }
                 }
                 Some(0)
             }
             WM_DROPFILES => {
+                cancel_drag(a, false);
                 drop_files(a, w as HDROP);
                 Some(0)
             }
@@ -1583,9 +2029,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     WM_RBUTTONUP => {
                         SetForegroundWindow(hwnd);
                         let menu = CreatePopupMenu();
-                        for (id, title) in
-                            [(201, "ランチャーを開く"), (202, "管理画面"), (203, "終了")]
-                        {
+                        for (id, title) in [
+                            (201, tr(T::OpenLauncher)),
+                            (202, tr(T::Manage)),
+                            (203, tr(T::Exit)),
+                        ] {
                             AppendMenuW(menu, MF_STRING, id, wide(title).as_ptr());
                         }
                         let mut p: POINT = zeroed();
@@ -1618,6 +2066,8 @@ unsafe fn create_app(
     writable: bool,
     test_dpi: Option<u32>,
 ) -> Result<App, String> {
+    i18n::set(config.language);
+    let draft = config.launcher.clone();
     let instance = GetModuleHandleW(null());
     let class = wide("PortaNative");
     let mut wc: WNDCLASSW = zeroed();
@@ -1626,6 +2076,9 @@ unsafe fn create_app(
     wc.lpszClassName = class.as_ptr();
     wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
     wc.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+    RegisterClassW(&wc);
+    let preview_class = wide("PortaPreview");
+    wc.lpszClassName = preview_class.as_ptr();
     RegisterClassW(&wc);
     let dpi = test_dpi.unwrap_or(GetDpiForSystem().max(96));
     let mut cursor: POINT = zeroed();
@@ -1637,12 +2090,12 @@ unsafe fn create_app(
         &mut monitor,
     );
     let work = monitor.rcWork;
-    let width = px(1040, dpi).min((work.right - work.left - px(24, dpi)).max(320));
-    let height = px(880, dpi).min((work.bottom - work.top - px(24, dpi)).max(320));
+    let width = px(840, dpi).min((work.right - work.left - px(24, dpi)).max(320));
+    let height = px(640, dpi).min((work.bottom - work.top - px(24, dpi)).max(320));
     let manager = CreateWindowExW(
         WS_EX_ACCEPTFILES,
         class.as_ptr(),
-        wide("Porta — 管理").as_ptr(),
+        wide(tr(T::ManagerTitle)).as_ptr(),
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VSCROLL,
         work.left + (work.right - work.left - width) / 2,
         work.top + (work.bottom - work.top - height) / 2,
@@ -1675,7 +2128,7 @@ unsafe fn create_app(
         if !popup.is_null() {
             DestroyWindow(popup);
         }
-        return Err("ウィンドウを作成できません。".into());
+        return Err(tr(T::WindowFailed).into());
     }
     let dark: BOOL = 1;
     if DwmSetWindowAttribute(
@@ -1741,6 +2194,18 @@ unsafe fn create_app(
         test_dpi,
         scroll: 0,
         hook: null_mut(),
+        draft,
+        sources: vec![],
+        source_request: 0,
+        draft_icons: vec![],
+        draft_icon_size: 0,
+        draft_grid: Grid::default(),
+        preview_page: 0,
+        preview_hover: None,
+        drag: None,
+        insertion: None,
+        manager_tooltip: null_mut(),
+        manager_tips: vec![],
     })
 }
 unsafe fn destroy_app(mut a: App) {
@@ -1765,11 +2230,11 @@ pub fn run() {
         let diagnostic = args.get(1).is_some_and(|s| s == "--diagnostics");
         let mutex = CreateMutexW(null(), 0, wide("Local\\Porta.v0.1.Singleton").as_ptr());
         if mutex.is_null() {
-            message(null_mut(), "多重起動防止の初期化に失敗しました。");
+            message(null_mut(), tr(T::SingletonFailed));
             return;
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let h = FindWindowW(wide("PortaNative").as_ptr(), wide("Porta — 管理").as_ptr());
+            let h = find_manager();
             PostMessageW(h, SHOW_MANAGER, 0, 0);
             SetForegroundWindow(h);
             CloseHandle(mutex);
@@ -1782,7 +2247,7 @@ pub fn run() {
         };
         InitCommonControlsEx(&ic);
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
-            message(null_mut(), "COMの初期化に失敗しました。");
+            message(null_mut(), tr(T::ComFailed));
             CloseHandle(mutex);
             return;
         }
@@ -1814,20 +2279,17 @@ pub fn run() {
                 let (mods, key) = (a.config.hotkey_modifiers, a.config.hotkey_key);
                 if !register_hotkey(&mut a, mods, key) {
                     show_manager(&mut a);
-                    status(
-                        &a,
-                        "ホットキーを登録できません。設定欄から別の組み合わせを指定してください。",
-                    );
+                    status(&a, tr(T::HotkeyUnavailable));
                 }
                 if !tray(a.manager, NIM_ADD) {
                     show_manager(&mut a);
-                    status(&a, "通知領域に登録できませんでした。");
+                    status(&a, tr(T::TrayFailed));
                 }
                 if diagnostic {
                     let output = args
                         .get(2)
                         .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from(".verification/v011/diagnostics.json"));
+                        .unwrap_or_else(|| PathBuf::from(".verification/v012/diagnostics.json"));
                     diagnostics(&mut a, &output);
                     destroy_app(a);
                 } else {
@@ -1873,6 +2335,34 @@ unsafe fn diagnostics(a: &mut App, output: &std::path::Path) {
     UpdateWindow(a.manager);
     pump();
     samples.push(crate::metrics::current("manager_visible"));
+    // Diagnostic-only stress; normal operation stays blocked on GetMessageW.
+    update_preview(a);
+    UpdateWindow(handle(a, 160));
+    samples.push(crate::metrics::current("before_200_preview_updates"));
+    let original = a.draft.clone();
+    for i in 0..200 {
+        a.draft.icon_size = if i % 2 == 0 { 24 } else { 40 };
+        a.draft.cell_size = a.draft.icon_size + 16;
+        a.draft.opacity = if i % 2 == 0 { 40 } else { 96 };
+        a.draft_icon_size = 0;
+        update_preview(a);
+        if !a.config.entries.is_empty() {
+            let g = a.draft_grid;
+            let p = preview_transform(a).screen(g.pad + g.cell / 2, g.pad + g.cell / 2);
+            begin_drag(a, Source::Preview, p.0, p.1);
+            drag_move(a, Source::Preview, p.0 + px(12, a.dpi), p.1);
+            UpdateWindow(handle(a, 160));
+            cancel_drag(a, false);
+        }
+        UpdateWindow(handle(a, 160));
+        pump();
+    }
+    a.draft = original;
+    a.draft_icon_size = 0;
+    update_preview(a);
+    UpdateWindow(handle(a, 160));
+    pump();
+    samples.push(crate::metrics::current("after_200_preview_updates"));
     hide_manager(a);
     pump();
     samples.push(crate::metrics::current("manager_closed"));
@@ -1890,6 +2380,14 @@ unsafe fn diagnostics(a: &mut App, output: &std::path::Path) {
     pump();
     let before = crate::metrics::current("before_500_cycles");
     samples.push(before);
+    for _ in 0..30 {
+        toggle(a);
+        UpdateWindow(a.popup);
+        pump();
+        hide_popup(a);
+        pump();
+    }
+    samples.push(crate::metrics::current("after_30_cycles"));
     for _ in 0..500 {
         toggle(a);
         UpdateWindow(a.popup);
@@ -1931,14 +2429,37 @@ unsafe fn import(path: &str) -> Result<Entry, String> {
     };
     if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
         let link: IShellLinkW =
-            CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
-        let file: IPersistFile = link.cast().map_err(|e| e.to_string())?;
+            CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(|e| {
+                format!(
+                    "{} (0x{:08X})",
+                    tr(T::ShortcutReadFailed),
+                    e.code().0 as u32
+                )
+            })?;
+        let file: IPersistFile = link.cast().map_err(|e| {
+            format!(
+                "{} (0x{:08X})",
+                tr(T::ShortcutReadFailed),
+                e.code().0 as u32
+            )
+        })?;
         file.Load(PCWSTR(wide(path).as_ptr()), STGM_READ)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                format!(
+                    "{} (0x{:08X})",
+                    tr(T::ShortcutReadFailed),
+                    e.code().0 as u32
+                )
+            })?;
         let mut b = vec![0u16; 32768];
         let mut fd: WIN32_FIND_DATAW = zeroed();
-        link.GetPath(&mut b, &mut fd, 0)
-            .map_err(|e| e.to_string())?;
+        link.GetPath(&mut b, &mut fd, 0).map_err(|e| {
+            format!(
+                "{} (0x{:08X})",
+                tr(T::ShortcutReadFailed),
+                e.code().0 as u32
+            )
+        })?;
         let decode = |b: &[u16]| {
             String::from_utf16_lossy(&b[..b.iter().position(|&x| x == 0).unwrap_or(b.len())])
         };
@@ -1947,11 +2468,22 @@ unsafe fn import(path: &str) -> Result<Entry, String> {
             e.target = target;
         }
         b.fill(0);
-        link.GetArguments(&mut b).map_err(|e| e.to_string())?;
+        link.GetArguments(&mut b).map_err(|e| {
+            format!(
+                "{} (0x{:08X})",
+                tr(T::ShortcutReadFailed),
+                e.code().0 as u32
+            )
+        })?;
         e.arguments = decode(&b);
         b.fill(0);
-        link.GetWorkingDirectory(&mut b)
-            .map_err(|e| e.to_string())?;
+        link.GetWorkingDirectory(&mut b).map_err(|e| {
+            format!(
+                "{} (0x{:08X})",
+                tr(T::ShortcutReadFailed),
+                e.code().0 as u32
+            )
+        })?;
         e.working_directory = decode(&b);
         b.fill(0);
         let mut index = 0;
@@ -2117,5 +2649,309 @@ mod integration {
             destroy_app(a);
             CoUninitialize();
         }
+    }
+}
+unsafe fn find_manager() -> HWND {
+    let class = wide("PortaNative");
+    let mut after = null_mut();
+    loop {
+        let h = FindWindowExW(null_mut(), after, class.as_ptr(), null());
+        if h.is_null() {
+            return h;
+        }
+        if GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize == 0 {
+            return h;
+        }
+        after = h;
+    }
+}
+#[cfg(test)]
+#[path = "native_v012_tests.rs"]
+mod v012_tests;
+unsafe fn change_language(a: &mut App, language: Language) {
+    cancel_drag(a, false);
+    end_capture(a);
+    a.config.language = language;
+    localize(a);
+    persist(a);
+}
+unsafe fn change_page(a: &mut App, delta: i32) {
+    let max = a.config.entries.len().saturating_sub(1) / a.draft_grid.capacity().max(1);
+    a.preview_page = (a.preview_page as i32 + delta).clamp(0, max as i32) as usize;
+    a.preview_hover = None;
+    update_preview(a);
+    if let Some(d) = a.drag {
+        drag_move(a, d.source, d.point.0, d.point.1);
+    }
+}
+unsafe fn apply_reorder(a: &mut App, from: usize, gap: usize) -> bool {
+    if !a.writable {
+        status(a, tr(T::ReadOnly));
+        return false;
+    }
+    let len = a.config.entries.len();
+    let Some(to) = reorder::destination(from, gap, len) else {
+        return false;
+    };
+    if from == to {
+        return false;
+    }
+    reorder::insert(&mut a.config.entries, from, gap);
+    a.selected = a.selected.map(|i| reorder::remap(i, from, to));
+    if a.icons.len() == len {
+        reorder::insert(&mut a.icons, from, gap);
+    } else {
+        a.cache_dirty = true
+    }
+    if a.sources.len() == len {
+        reorder::insert(&mut a.sources, from, gap);
+    } else {
+        a.sources.clear();
+        a.source_request = 0;
+    }
+    if a.draft_icons.len() == len {
+        reorder::insert(&mut a.draft_icons, from, gap);
+    } else {
+        a.draft_icon_size = 0;
+    }
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        if v.list_icons.len() == len {
+            reorder::insert(&mut v.list_icons, from, gap);
+        }
+        v.names = a.config.entries.iter().map(|e| e.name.clone()).collect();
+        v.selected = a.selected;
+        v.popup_icons = a.icons.clone();
+        v.draft_icons = a.draft_icons.clone();
+    });
+    let list = handle(a, 110);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for e in &a.config.entries {
+        SendMessageW(list, LB_ADDSTRING, 0, wide(&e.name).as_ptr() as isize);
+    }
+    SendMessageW(list, LB_SETCURSEL, a.selected.unwrap_or(usize::MAX), 0);
+    update_preview(a);
+    InvalidateRect(list, null(), 0);
+    InvalidateRect(a.popup, null(), 0);
+    persist(a);
+    // Keep an I/O error visible instead of replacing it with a success notice.
+    if VIEW.with(|v| v.borrow().status_key == Some(T::Saved)) {
+        status(a, tr(T::Reordered));
+    }
+    true
+}
+unsafe fn source_window(a: &App, source: Source) -> HWND {
+    handle(a, if source == Source::Preview { 160 } else { 110 })
+}
+unsafe fn list_item(a: &App, x: i32, y: i32) -> Option<usize> {
+    let hwnd = handle(a, 110);
+    let mut r: RECT = zeroed();
+    GetClientRect(hwnd, &mut r);
+    if x < 0 || y < 0 || x >= r.right || y >= r.bottom {
+        return None;
+    }
+    let packed = (x as u16 as usize) | ((y as u16 as usize) << 16);
+    let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, packed as isize);
+    let index = (hit & 0xffff) as usize;
+    if index >= a.config.entries.len() {
+        return None;
+    }
+    let mut row: RECT = zeroed();
+    if SendMessageW(hwnd, LB_GETITEMRECT, index, &mut row as *mut _ as isize) < 0
+        || y < row.top
+        || y >= row.bottom
+    {
+        return None;
+    }
+    Some(index)
+}
+unsafe fn list_gap(a: &App, x: i32, y: i32) -> Option<usize> {
+    let hwnd = handle(a, 110);
+    let mut r: RECT = zeroed();
+    GetClientRect(hwnd, &mut r);
+    if x < 0 || y < 0 || x >= r.right || y >= r.bottom {
+        return None;
+    }
+    let top = SendMessageW(hwnd, LB_GETTOPINDEX, 0, 0).max(0) as usize;
+    let row = SendMessageW(hwnd, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+    Some((top + ((y + row / 2) / row) as usize).min(a.config.entries.len()))
+}
+unsafe fn source_item(a: &App, source: Source, x: i32, y: i32) -> Option<usize> {
+    if source == Source::List {
+        list_item(a, x, y)
+    } else {
+        let (x, y) = preview_transform(a).point(x, y)?;
+        a.draft_grid
+            .hit(x, y, a.preview_page, a.config.entries.len())
+    }
+}
+unsafe fn begin_drag(a: &mut App, source: Source, x: i32, y: i32) {
+    cancel_drag(a, false);
+    let Some(index) = source_item(a, source, x, y) else {
+        return;
+    };
+    let hwnd = source_window(a, source);
+    a.drag = Some(Drag::new(source, index, x, y));
+    SetFocus(hwnd);
+    SetPropW(hwnd, wide("PortaDragging").as_ptr(), 1usize as HANDLE);
+    SendMessageW(a.manager_tooltip, TTM_POP, 0, 0);
+    SendMessageW(a.manager_tooltip, TTM_ACTIVATE, 0, 0);
+    SetCapture(hwnd);
+}
+unsafe fn drag_move(a: &mut App, source: Source, x: i32, y: i32) {
+    let Some(mut drag) = a.drag else { return };
+    if drag.source != source {
+        return;
+    }
+    let previous = drag.active;
+    drag.update(x, y, px(4, a.dpi).max(4));
+    let insertion = if source == Source::Preview {
+        preview_transform(a).point(x, y).and_then(|(sx, sy)| {
+            a.draft_grid
+                .insertion(sx, sy, a.preview_page, a.config.entries.len())
+        })
+    } else {
+        list_gap(a, x, y).map(|gap| Insertion {
+            gap,
+            x: 0,
+            y: 0,
+            height: 0,
+        })
+    };
+    drag.gap = insertion.map(|i| i.gap);
+    a.insertion = if drag.active { insertion } else { None };
+    a.drag = Some(drag);
+    if drag.active {
+        if !previous {
+            status(a, tr(T::DragGuide));
+        }
+        SetCursor(LoadCursorW(
+            null_mut(),
+            if drag.gap.is_some() {
+                IDC_SIZEALL
+            } else {
+                IDC_NO
+            },
+        ));
+    }
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        v.drag_from = drag.active.then_some(drag.from);
+        v.insertion = a.insertion;
+        v.drag_point = (drag.active && source == Source::Preview).then_some((x, y));
+    });
+    InvalidateRect(handle(a, 160), null(), 0);
+    InvalidateRect(handle(a, 110), null(), 0);
+}
+unsafe fn cancel_drag(a: &mut App, notify: bool) {
+    let Some(drag) = a.drag.take() else { return };
+    a.insertion = None;
+    let hwnd = source_window(a, drag.source);
+    RemovePropW(hwnd, wide("PortaDragging").as_ptr());
+    if GetCapture() == hwnd {
+        ReleaseCapture();
+    }
+    SendMessageW(a.manager_tooltip, TTM_ACTIVATE, 1, 0);
+    VIEW.with(|v| {
+        let mut v = v.borrow_mut();
+        v.drag_from = None;
+        v.insertion = None;
+        v.drag_point = None;
+    });
+    InvalidateRect(handle(a, 160), null(), 0);
+    InvalidateRect(handle(a, 110), null(), 0);
+    if notify && drag.active {
+        status(a, tr(T::DragCancelled));
+    }
+}
+unsafe fn end_drag(a: &mut App, source: Source, x: i32, y: i32) {
+    drag_move(a, source, x, y);
+    let Some(drag) = a.drag else { return };
+    cancel_drag(a, false);
+    if drag.active {
+        if let Some(gap) = drag.gap {
+            if !apply_reorder(a, drag.from, gap) {
+                status(a, tr(T::Idle));
+            }
+        } else {
+            status(a, tr(T::DragCancelled));
+        }
+    } else if source_item(a, source, x, y) == Some(drag.from) {
+        select(a, Some(drag.from));
+    }
+}
+unsafe fn preview_hover(a: &mut App, x: i32, y: i32) {
+    let hover = source_item(a, Source::Preview, x, y);
+    if hover != a.preview_hover {
+        a.preview_hover = hover;
+        VIEW.with(|v| v.borrow_mut().preview_hover = hover);
+        InvalidateRect(handle(a, 160), null(), 0);
+    }
+}
+unsafe extern "system" fn list_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(list_proc), 2);
+        RemovePropW(hwnd, wide("PortaDragging").as_ptr());
+        return DefSubclassProc(hwnd, msg, w, l);
+    }
+    let captured = !GetPropW(hwnd, wide("PortaDragging").as_ptr()).is_null();
+    if captured && msg == WM_GETDLGCODE {
+        return DLGC_WANTALLKEYS as isize;
+    }
+    if msg == WM_DROPFILES {
+        return SendMessageW(GetParent(hwnd), WM_DROPFILES, w, l);
+    }
+    let mut wheel_result = None;
+    if msg == WM_MOUSEWHEEL && captured {
+        wheel_result = Some(DefSubclassProc(hwnd, msg, w, l));
+    }
+    let handled = APP.with(|s| {
+        let Ok(mut slot) = s.try_borrow_mut() else {
+            return false;
+        };
+        let Some(a) = slot.as_mut() else { return false };
+        let (x, y) = (l as u16 as i16 as i32, (l >> 16) as u16 as i16 as i32);
+        match msg {
+            WM_LBUTTONDOWN => {
+                begin_drag(a, Source::List, x, y);
+                true
+            }
+            WM_MOUSEMOVE if captured => {
+                drag_move(a, Source::List, x, y);
+                true
+            }
+            WM_LBUTTONUP if captured => {
+                end_drag(a, Source::List, x, y);
+                true
+            }
+            WM_KEYDOWN if captured && w == VK_ESCAPE as usize => {
+                cancel_drag(a, true);
+                true
+            }
+            WM_CAPTURECHANGED if captured => {
+                cancel_drag(a, true);
+                true
+            }
+            WM_MOUSEWHEEL if captured => {
+                let mut p: POINT = zeroed();
+                GetCursorPos(&mut p);
+                ScreenToClient(hwnd, &mut p);
+                drag_move(a, Source::List, p.x, p.y);
+                true
+            }
+            _ => false,
+        }
+    });
+    if handled {
+        wheel_result.unwrap_or(0)
+    } else {
+        DefSubclassProc(hwnd, msg, w, l)
     }
 }

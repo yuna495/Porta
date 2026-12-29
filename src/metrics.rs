@@ -4,6 +4,7 @@ use std::mem::{size_of, zeroed};
 use windows_sys::Win32::{
     Foundation::*,
     System::{ProcessStatus::*, Threading::*},
+    UI::WindowsAndMessaging::*,
 };
 #[link(name = "user32")]
 extern "system" {
@@ -18,6 +19,36 @@ pub struct Sample {
     pub gdi_objects: u32,
     pub user_objects: u32,
     pub cpu_100ns: u64,
+    pub manager_visible: bool,
+    pub launcher_visible: bool,
+}
+unsafe fn visible_windows(process: HANDLE) -> (bool, bool) {
+    let pid = GetProcessId(process);
+    let class: Vec<u16> = "PortaNative".encode_utf16().chain(Some(0)).collect();
+    let mut after = std::ptr::null_mut();
+    let (mut manager, mut launcher) = (false, false);
+    loop {
+        let hwnd = FindWindowExW(
+            std::ptr::null_mut(),
+            after,
+            class.as_ptr(),
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            break;
+        }
+        let mut owner = 0;
+        GetWindowThreadProcessId(hwnd, &mut owner);
+        if owner == pid && IsWindowVisible(hwnd) != 0 {
+            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize != 0 {
+                launcher = true;
+            } else {
+                manager = true;
+            }
+        }
+        after = hwnd;
+    }
+    (manager, launcher)
 }
 pub unsafe fn sample(process: HANDLE, phase: &str) -> Sample {
     let mut counters: PROCESS_MEMORY_COUNTERS_EX = zeroed();
@@ -31,6 +62,7 @@ pub unsafe fn sample(process: HANDLE, phase: &str) -> Sample {
         (zeroed(), zeroed(), zeroed(), zeroed());
     GetProcessTimes(process, &mut create, &mut exit, &mut kernel, &mut user);
     let time = |v: FILETIME| ((v.dwHighDateTime as u64) << 32) | v.dwLowDateTime as u64;
+    let (manager_visible, launcher_visible) = visible_windows(process);
     Sample {
         phase: phase.into(),
         private_bytes: counters.PrivateUsage,
@@ -39,6 +71,8 @@ pub unsafe fn sample(process: HANDLE, phase: &str) -> Sample {
         gdi_objects: GetGuiResources(process, 0),
         user_objects: GetGuiResources(process, 1),
         cpu_100ns: time(kernel) + time(user),
+        manager_visible,
+        launcher_visible,
     }
 }
 pub unsafe fn current(phase: &str) -> Sample {

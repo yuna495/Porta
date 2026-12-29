@@ -42,6 +42,15 @@ pub unsafe fn rounded(dc: HDC, r: RECT, color: u32, border: u32, radius: i32) {
     DeleteObject(p);
     DeleteObject(b);
 }
+pub unsafe fn outline(dc: HDC, r: RECT, color: u32, radius: i32, width: i32) {
+    let pen = CreatePen(PS_SOLID, width, color);
+    let oldp = SelectObject(dc, pen);
+    let oldb = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
+    SelectObject(dc, oldb);
+    SelectObject(dc, oldp);
+    DeleteObject(pen);
+}
 pub unsafe fn label(dc: HDC, font: HFONT, text: &str, r: RECT, color: u32, flags: u32) {
     let old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT as i32);

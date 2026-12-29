@@ -2,14 +2,21 @@
 mod composite;
 mod config;
 #[cfg(windows)]
+mod dialog;
+#[cfg(windows)]
 mod graphics;
+mod i18n;
 #[cfg(windows)]
 mod icons;
 mod layout;
+mod manager_layout;
 #[cfg(windows)]
 mod metrics;
 #[cfg(windows)]
 mod native;
+mod reorder;
+#[cfg(windows)]
+mod scene;
 fn main() {
     #[cfg(windows)]
     native::run();

@@ -1,3 +1,4 @@
+use crate::i18n::{tr, Language, Text};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -38,6 +39,12 @@ impl Default for LauncherSettings {
     }
 }
 impl LauncherSettings {
+    pub fn valid(&self) -> bool {
+        (16..=64).contains(&self.icon_size)
+            && (1..=12).contains(&self.max_columns)
+            && (self.icon_size + 8..=96).contains(&self.cell_size)
+            && (40..=100).contains(&self.opacity)
+    }
     pub fn normalize(&mut self) {
         self.icon_size = self.icon_size.clamp(16, 64);
         self.cell_size = self.cell_size.clamp(24, 96).max(self.icon_size + 8);
@@ -53,6 +60,7 @@ pub struct Config {
     pub hotkey_key: u32,
     pub entries: Vec<Entry>,
     pub launcher: LauncherSettings,
+    pub language: Language,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -62,11 +70,12 @@ impl Default for Config {
             hotkey_key: 32,
             entries: vec![],
             launcher: LauncherSettings::default(),
+            language: Language::default(),
         }
     }
 }
 pub fn location() -> Result<PathBuf, String> {
-    let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATAが取得できません")?;
+    let base = std::env::var_os("LOCALAPPDATA").ok_or(tr(Text::NoLocalData))?;
     Ok(PathBuf::from(base).join("Porta").join("config.json"))
 }
 pub fn load(path: &Path) -> Result<Config, String> {
@@ -76,17 +85,14 @@ pub fn load(path: &Path) -> Result<Config, String> {
         return Ok(c);
     }
     let data = fs::read(path).map_err(|e| e.to_string())?;
-    let mut config: Config = serde_json::from_slice(&data).map_err(|e| {
-        format!(
-            "設定を読み込めません。元ファイルを保持しています。\n{}\n{e}",
-            path.display()
-        )
-    })?;
+    let mut config: Config = serde_json::from_slice(&data)
+        .map_err(|e| format!("{}\n{}\n{e}", tr(Text::ConfigCorrupt), path.display()))?;
     config.launcher.normalize();
     Ok(config)
 }
 pub fn save(path: &Path, config: &Config) -> Result<(), String> {
-    fs::create_dir_all(path.parent().ok_or("保存先が不正です")?).map_err(|e| e.to_string())?;
+    fs::create_dir_all(path.parent().ok_or(tr(Text::InvalidLocation))?)
+        .map_err(|e| e.to_string())?;
     let data = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
     let temp = path.with_extension("json.tmp");
     fs::write(&temp, data).map_err(|e| e.to_string())?;
@@ -159,6 +165,20 @@ mod tests {
         assert_eq!(c.entries[0].icon_index, 2);
         assert_eq!(c.launcher.icon_size, 32);
         assert!(c.entries[0].source_path.is_empty());
+    }
+    #[test]
+    fn v011_language_migration_and_user_data() {
+        let old = r#"{"version":1,"launcher":{"icon_size":40,"cell_size":56,"max_columns":4,"opacity":75},"entries":[{"name":"翻訳しない名前","target":"D:\\日本語.exe"}]}"#;
+        let mut c: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(c.language, Language::system());
+        assert_eq!(c.launcher.icon_size, 40);
+        for language in [Language::Ja, Language::En] {
+            c.language = language;
+            let d: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+            assert_eq!(d.language, language);
+            assert_eq!(d.entries[0].name, "翻訳しない名前");
+            assert_eq!(d.entries[0].target, r"D:\日本語.exe");
+        }
     }
     #[test]
     fn settings_bounds_and_roundtrip() {
