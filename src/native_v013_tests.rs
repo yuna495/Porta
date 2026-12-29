@@ -13,31 +13,66 @@ unsafe fn preview_point(a: &App, local: usize, after: bool) -> (i32, i32) {
 }
 #[test]
 #[ignore = "Native windows and capture: run separately with one test thread"]
-fn v012_manager_regression() {
+fn v013_manager_regression() {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
         let folder = std::env::current_dir()
             .unwrap()
-            .join(".verification/v012/flow");
+            .join(".verification/v013/flow");
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("config.json");
-        let mut c = Config {
+        let c = Config {
             language: Language::Ja,
             ..Default::default()
         };
-        c.entries = (0..8)
-            .map(|i| Entry {
-                name: format!("日本語アプリ{i}"),
-                target: r"C:\Windows\System32\notepad.exe".into(),
-                ..Default::default()
-            })
-            .collect();
         config::save(&path, &c).unwrap();
         let mut a = create_app(c, path.clone(), true, Some(96)).unwrap();
         show_manager(&mut a);
         let manager = a.manager;
         APP.with(|s| *s.borrow_mut() = Some(a));
         with_app(|a| {
+            assert!(a.config.entries.is_empty());
+            assert_eq!(SendMessageW(a.tooltip, TTM_GETTOOLCOUNT, 0, 0), 1);
+            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 6);
+            assert!(handle(a, 110).is_null());
+            assert_eq!(IsWindowVisible(handle(a, 120)), 0);
+            add_paths(a, vec![r"C:\Windows\System32\notepad.exe".into()]);
+            assert_eq!(a.selected, Some(0));
+            assert_eq!(a.config.entries.len(), 1);
+            add_paths(a, vec![r"C:\Windows\System32\notepad.exe".into(); 7]);
+            assert_eq!(a.selected, Some(1)); // first of the seven additions
+            assert_eq!(a.config.entries.len(), 8);
+            for dpi in [96, 120, 144] {
+                a.test_dpi = Some(dpi);
+                sync_dpi(a, dpi);
+                MoveWindow(a.manager, 40, 40, px(600, dpi), px(720, dpi), 1);
+                layout_manager(a);
+                let mut canvas: RECT = zeroed();
+                GetClientRect(handle(a, 160), &mut canvas);
+                assert!(canvas.right >= px(450, dpi));
+                assert!(canvas.bottom >= px(184, dpi));
+                focus_details(a);
+                assert_eq!(GetFocus(), handle(a, 120));
+                command(a, 156, 0);
+                assert_eq!(a.scroll, 0);
+            }
+            a.test_dpi = Some(96);
+            sync_dpi(a, 96);
+            MoveWindow(a.manager, 40, 40, 640, 840, 1);
+            layout_manager(a);
+            for (i, e) in a.config.entries.iter_mut().enumerate() {
+                e.name = format!("日本語アプリ{i}");
+            }
+            refresh(a);
+            persist(a);
+            let p = preview_point(a, 1, false);
+            preview_hover(a, p.0, p.1);
+            assert_eq!(a.preview_tip_text, wide("日本語アプリ1"));
+            select(a, Some(1));
+            focus_details(a);
+            assert_eq!(GetFocus(), handle(a, 120));
+            command(a, 156, 0);
+            assert_eq!(a.scroll, 0);
             select(a, Some(3));
             SetWindowTextW(handle(a, 120), wide("未保存の表示名").as_ptr());
             change_language(a, Language::En);
@@ -125,18 +160,18 @@ fn v012_manager_regression() {
             ));
             hide_popup(a);
             let p = preview_point(a, 1, false);
-            begin_drag(a, Source::Preview, p.0, p.1);
-            end_drag(a, Source::Preview, p.0 + 1, p.1);
+            begin_drag(a, p.0, p.1);
+            end_drag(a, p.0 + 1, p.1);
             assert_eq!(a.selected, Some(1)); // click selects; no execute path
             select(a, Some(3));
             SetWindowTextW(handle(a, 120), wide("編集中の名前").as_ptr());
             let p = preview_point(a, 1, false);
             let q = preview_point(a, 5, true); // insert after index 5, across a row
-            begin_drag(a, Source::Preview, p.0, p.1);
-            drag_move(a, Source::Preview, q.0, q.1);
+            begin_drag(a, p.0, p.1);
+            drag_move(a, q.0, q.1);
             assert!(a.drag.unwrap().active);
             assert_eq!(a.insertion.unwrap().gap, 6);
-            end_drag(a, Source::Preview, q.0, q.1);
+            end_drag(a, q.0, q.1);
             let order: Vec<_> = a.config.entries.iter().map(|e| e.name.clone()).collect();
             assert_eq!(
                 order,
@@ -148,26 +183,38 @@ fn v012_manager_regression() {
                 config::load(&path).unwrap().entries[5].name,
                 "日本語アプリ1"
             );
-            // Insertion through the left list restores the original order, including the selection.
-            let row = SendMessageW(handle(a, 110), LB_GETITEMHEIGHT, 0, 0) as i32;
-            SendMessageW(handle(a, 110), LB_SETTOPINDEX, 0, 0);
-            begin_drag(a, Source::List, 30, row * 5 + row / 2);
-            end_drag(a, Source::List, 30, row + 1);
+            // The removed list's reverse-move coverage now uses the sole preview.
+            let p = preview_point(a, 5, false);
+            let g = a.draft_grid;
+            let q = preview_transform(a).screen(g.pad + g.cell, g.pad + g.cell / 2);
+            begin_drag(a, p.0, p.1);
+            end_drag(a, q.0, q.1);
             assert_eq!(a.config.entries[1].name, "日本語アプリ1");
             assert_eq!(a.selected, Some(3));
             assert_eq!(text(handle(a, 120)), "編集中の名前");
             // Out-of-bounds cancellation never writes a changed configuration.
             let disk = std::fs::read(&path).unwrap();
             let p = preview_point(a, 0, false);
-            begin_drag(a, Source::Preview, p.0, p.1);
-            end_drag(a, Source::Preview, -20, -20);
+            begin_drag(a, p.0, p.1);
+            end_drag(a, -20, -20);
             assert!(a.drag.is_none());
             assert_eq!(std::fs::read(&path).unwrap(), disk);
-            begin_drag(a, Source::Preview, p.0, p.1);
-            drag_move(a, Source::Preview, p.0 + 20, p.1);
+            begin_drag(a, p.0, p.1);
+            drag_move(a, p.0 + 20, p.1);
         });
         let preview = with_app(|a| handle(a, 160));
         SendMessageW(preview, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+        with_app(|a| {
+            let p = preview_point(a, 0, false);
+            preview_hover(a, p.0, p.1);
+        });
+        SendMessageW(preview, WM_TIMER, 2, 0);
+        with_app(|a| {
+            assert_ne!(IsWindowVisible(a.manager_tooltip), 0);
+            a.preview_hover = None;
+            update_preview_tip(a);
+            assert_eq!(IsWindowVisible(a.manager_tooltip), 0);
+        });
         with_app(|a| {
             assert!(a.drag.is_none());
             assert_ne!(GetCapture(), preview);
@@ -185,24 +232,31 @@ fn v012_manager_regression() {
             a.preview_page = 0;
             update_preview(a);
             let p = preview_point(a, 0, false);
-            begin_drag(a, Source::Preview, p.0, p.1);
+            begin_drag(a, p.0, p.1);
             change_page(a, 100);
             let g = a.draft_grid;
             let q = preview_transform(a).screen(g.width - 2, g.height - 2);
-            end_drag(a, Source::Preview, q.0, q.1);
+            end_drag(a, q.0, q.1);
             assert_eq!(a.config.entries.last().unwrap().name, "日本語アプリ0");
             let saved = config::load(&path).unwrap();
             assert_eq!(saved.entries.last().unwrap().name, "日本語アプリ0");
             assert_eq!(saved.launcher.opacity, 60);
             assert_eq!(saved.language, Language::Ja);
             let p = preview_point(a, 0, false);
-            begin_drag(a, Source::Preview, p.0, p.1);
-            drag_move(a, Source::Preview, p.0 + 20, p.1);
+            begin_drag(a, p.0, p.1);
+            drag_move(a, p.0 + 20, p.1);
         });
         // External HDROP is a separate path and cancels any active internal drag.
         {
             use windows_sys::Win32::System::Memory::*;
+            let url = folder.join("Web link.url");
+            std::fs::write(
+                &url,
+                "[InternetShortcut]\r\nURL=https://example.invalid/\r\n",
+            )
+            .unwrap();
             let mut names = wide(&folder.to_string_lossy());
+            names.extend(wide(&url.to_string_lossy()));
             names.push(0);
             let allocation = GlobalAlloc(
                 GMEM_MOVEABLE | GMEM_ZEROINIT,
@@ -225,13 +279,20 @@ fn v012_manager_regression() {
                 names.len(),
             );
             GlobalUnlock(allocation);
-            SendMessageW(manager, WM_DROPFILES, allocation as usize, 0);
+            SendMessageW(preview, WM_DROPFILES, allocation as usize, 0);
         }
         with_app(|a| {
             assert!(a.drag.is_none());
-            assert_eq!(a.config.entries.len(), 46);
+            assert_eq!(a.config.entries.len(), 47);
+            assert_eq!(a.selected, Some(45));
             assert_eq!(a.config.entries[44].name, "日本語アプリ0");
             assert_eq!(a.config.entries[45].target, folder.to_string_lossy());
+            select(a, Some(46));
+            remove_entry(a, 46);
+            assert_eq!(a.selected, Some(45));
+            remove_entry(a, 45);
+            assert_eq!(a.selected, Some(44));
+            assert_eq!(a.preview_page, 44 / a.draft_grid.capacity());
             let blocked = folder.join("blocked-destination");
             std::fs::create_dir_all(&blocked).unwrap();
             a.path = blocked;
@@ -248,8 +309,21 @@ fn v012_manager_regression() {
                 let v = v.borrow();
                 assert!(v.theme.is_none());
                 assert_eq!(v.draft_icons.capacity(), 0);
-                assert_eq!(v.list_icons.capacity(), 0);
             });
+            // Removing the final registration returns to a usable empty drop target.
+            show_manager(a);
+            a.config.entries.truncate(1);
+            a.selected = Some(0);
+            a.cache_dirty = true;
+            a.sources.clear();
+            a.source_request = 0;
+            refresh(a);
+            remove_entry(a, 0);
+            assert!(a.selected.is_none());
+            assert_eq!(a.preview_page, 0);
+            assert_eq!(IsWindowVisible(handle(a, 120)), 0);
+            assert!(config::load(&path).unwrap().entries.is_empty());
+            hide_manager(a);
         });
         let a = APP.with(|s| s.borrow_mut().take().unwrap());
         assert_eq!(a.manager, manager);

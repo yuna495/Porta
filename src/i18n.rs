@@ -94,10 +94,12 @@ catalog! {
     DragGuide=>("挿入位置で離してください。Escまたは領域外でキャンセルします。","Release at the insertion marker. Esc or dropping outside cancels."),
     DragCancelled=>("並べ替えをキャンセルしました。","Reordering cancelled."),
     Reordered=>("表示順を保存しました。","Order saved."),
-    DropHere=>("＋  ここにドロップ","＋  Drop files here"),
-    DropTypes=>("ファイル・リンク・フォルダ","Files, shortcuts, folders"),
-    EmptyApps=>("下のボタンから追加できます","Use the buttons below to add apps"),
-    EmptyPreview=>("アプリを追加するとプレビューを表示します","Add apps to see the preview"),
+    EmptyPreview=>("ここにファイル・ショートカットをドロップ\nまたは上のボタンから登録","Drop files or shortcuts here\nor use the buttons above"),
+    SelectOrAdd=>("上のアイコンを選択するか、アプリを登録してください。","Select an icon above, or add an app."),
+    SelectedPage=>("選択中のアプリへ","Show selected app"),
+    Edit=>("編集","Edit"),
+    Add=>("追加","Add"),
+    PathPrompt=>("登録するファイル・フォルダのパスを入力してください。","Enter the path of a file or folder to add."),
     NeedPath=>("対象パスを入力してください。","Enter a target path."),
     NeedNamePath=>("表示名と対象パスを入力してください。","Enter a display name and target path."),
     NeedIconIndex=>("アイコン番号は整数で指定してください。","Enter an integer for the icon index."),
@@ -110,8 +112,7 @@ catalog! {
     WindowFailed=>("ウィンドウを作成できません。","Could not create a window."),
     SingletonFailed=>("多重起動防止の初期化に失敗しました。","Could not initialize the single-instance guard."),
     ComFailed=>("COMの初期化に失敗しました。","Could not initialize COM."),
-    TrayFailed=>("通知領域に登録できませんでした。","Could not add the notification-area icon."),
-    MoveUp=>("上へ移動","Move up"),MoveDown=>("下へ移動","Move down")
+    TrayFailed=>("通知領域に登録できませんでした。","Could not add the notification-area icon.")
 }
 #[cfg(test)]
 mod tests {

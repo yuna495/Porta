@@ -56,6 +56,17 @@ pub unsafe fn label(dc: HDC, font: HFONT, text: &str, r: RECT, color: u32, flags
     SetBkMode(dc, TRANSPARENT as i32);
     SetTextColor(dc, color);
     let mut r = r;
+    if flags & DT_VCENTER != 0 && flags & DT_SINGLELINE == 0 {
+        let mut measured = r;
+        DrawTextW(
+            dc,
+            wide(text).as_ptr(),
+            -1,
+            &mut measured,
+            (flags & !DT_VCENTER) | DT_CALCRECT | DT_NOPREFIX,
+        );
+        r.top += ((r.bottom - r.top) - (measured.bottom - measured.top)).max(0) / 2;
+    }
     DrawTextW(dc, wide(text).as_ptr(), -1, &mut r, flags | DT_NOPREFIX);
     SelectObject(dc, old);
 }

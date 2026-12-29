@@ -19,6 +19,7 @@ struct Data {
     dpi: u32,
     text: String,
     confirm: bool,
+    prompt: bool,
     result: Option<bool>,
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -43,14 +44,34 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 s(20),
                 s(22),
                 s(440),
-                s(112),
+                s(if d.prompt { 48 } else { 112 }),
                 hwnd,
                 null_mut(),
                 instance,
                 null(),
             );
             SendMessageW(label, WM_SETFONT, d.theme.normal as usize, 0);
-            for (id, title, x) in if d.confirm {
+            if d.prompt {
+                let edit = CreateWindowExW(
+                    WS_EX_CLIENTEDGE,
+                    wide("EDIT").as_ptr(),
+                    wide("").as_ptr(),
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                    s(20),
+                    s(80),
+                    s(440),
+                    s(32),
+                    hwnd,
+                    3 as HMENU,
+                    instance,
+                    null(),
+                );
+                SendMessageW(edit, WM_SETFONT, d.theme.normal as usize, 0);
+                SendMessageW(edit, EM_SETLIMITTEXT, 32767, 0);
+            }
+            for (id, title, x) in if d.prompt {
+                vec![(1, tr(Text::Add), 250), (2, tr(Text::Cancel), 360)]
+            } else if d.confirm {
                 vec![(1, tr(Text::Delete), 250), (2, tr(Text::Cancel), 360)]
             } else {
                 vec![(1, "OK", 360)]
@@ -95,6 +116,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             EndPaint(hwnd, &ps);
             return 0;
         }
+        WM_CTLCOLOREDIT => {
+            SetTextColor(w as HDC, g::TEXT);
+            SetBkColor(w as HDC, g::INPUT);
+            return (*p).theme.input as isize;
+        }
         WM_CTLCOLORSTATIC => {
             SetTextColor(w as HDC, g::TEXT);
             SetBkColor(w as HDC, g::BG);
@@ -117,6 +143,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             );
             let title = if i.CtlID == 2 {
                 tr(Text::Cancel)
+            } else if d.prompt {
+                tr(Text::Add)
             } else if d.confirm {
                 tr(Text::Delete)
             } else {
@@ -137,6 +165,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     DefWindowProcW(hwnd, msg, w, l)
 }
 pub unsafe fn show(owner: HWND, text: &str, confirm: bool) -> bool {
+    inner(owner, text, confirm, false).0
+}
+pub unsafe fn prompt_path(owner: HWND) -> Option<String> {
+    let (ok, path) = inner(owner, tr(Text::PathPrompt), false, true);
+    ok.then_some(path)
+}
+unsafe fn inner(owner: HWND, text: &str, confirm: bool, prompt: bool) -> (bool, String) {
     let dpi = if owner.is_null() {
         GetDpiForSystem()
     } else {
@@ -155,6 +190,7 @@ pub unsafe fn show(owner: HWND, text: &str, confirm: bool) -> bool {
         dpi,
         text: text.into(),
         confirm,
+        prompt,
         result: None,
     };
     let mut r: RECT = zeroed();
@@ -179,7 +215,7 @@ pub unsafe fn show(owner: HWND, text: &str, confirm: bool) -> bool {
         &mut data as *mut _ as *const _,
     );
     if hwnd.is_null() {
-        return false;
+        return (false, String::new());
     }
     let dark: BOOL = 1;
     DwmSetWindowAttribute(
@@ -193,7 +229,16 @@ pub unsafe fn show(owner: HWND, text: &str, confirm: bool) -> bool {
     }
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
-    SetFocus(GetDlgItem(hwnd, if confirm { 2 } else { 1 }));
+    SetFocus(GetDlgItem(
+        hwnd,
+        if prompt {
+            3
+        } else if confirm {
+            2
+        } else {
+            1
+        },
+    ));
     let mut m: MSG = zeroed();
     while data.result.is_none() {
         let result = GetMessageW(&mut m, null_mut(), 0, 0);
@@ -208,7 +253,8 @@ pub unsafe fn show(owner: HWND, text: &str, confirm: bool) -> bool {
             continue;
         }
         if m.message == WM_KEYDOWN && m.wParam == VK_RETURN as usize {
-            data.result = Some(GetDlgCtrlID(GetFocus()) == 1);
+            data.result =
+                Some(GetDlgCtrlID(GetFocus()) == 1 || (prompt && GetDlgCtrlID(GetFocus()) == 3));
             continue;
         }
         if IsDialogMessageW(hwnd, &m) == 0 {
@@ -216,10 +262,15 @@ pub unsafe fn show(owner: HWND, text: &str, confirm: bool) -> bool {
             DispatchMessageW(&m);
         }
     }
+    let input = GetDlgItem(hwnd, 3);
+    let n = GetWindowTextLengthW(input).max(0);
+    let mut value = vec![0u16; n as usize + 1];
+    GetWindowTextW(input, value.as_mut_ptr(), n + 1);
+    let value = String::from_utf16_lossy(&value[..n as usize]);
     DestroyWindow(hwnd);
     if !owner.is_null() {
         EnableWindow(owner, 1);
         SetForegroundWindow(owner);
     }
-    data.result.unwrap_or(false)
+    (data.result.unwrap_or(false), value)
 }

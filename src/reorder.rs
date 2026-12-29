@@ -1,12 +1,6 @@
-//! Insertion semantics shared by the list and launcher preview.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    List,
-    Preview,
-}
+//! Insertion semantics used by the launcher management preview.
 #[derive(Clone, Copy, Debug)]
 pub struct Drag {
-    pub source: Source,
     pub from: usize,
     pub origin: (i32, i32),
     pub point: (i32, i32),
@@ -14,9 +8,8 @@ pub struct Drag {
     pub gap: Option<usize>,
 }
 impl Drag {
-    pub fn new(source: Source, from: usize, x: i32, y: i32) -> Self {
+    pub fn new(from: usize, x: i32, y: i32) -> Self {
         Self {
-            source,
             from,
             origin: (x, y),
             point: (x, y),
@@ -84,7 +77,7 @@ mod tests {
     #[test]
     fn click_threshold_and_cancel_are_nonmutating() {
         let v = vec![1, 2, 3];
-        let mut d = Drag::new(Source::Preview, 1, 10, 10);
+        let mut d = Drag::new(1, 10, 10);
         d.update(12, 11, 4);
         assert!(!d.active);
         d.update(15, 11, 4);
