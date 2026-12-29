@@ -33,8 +33,11 @@ fn v013_manager_regression() {
         with_app(|a| {
             assert!(a.config.entries.is_empty());
             assert_eq!(SendMessageW(a.tooltip, TTM_GETTOOLCOUNT, 0, 0), 1);
-            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 8);
+            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 6);
             assert!(handle(a, 110).is_null());
+            assert!(handle(a, 151).is_null());
+            assert!(handle(a, 350).is_null());
+            assert_eq!(IsWindowVisible(handle(a, 107)), 0);
             assert_eq!(IsWindowVisible(handle(a, 120)), 0);
             add_paths(a, vec![r"C:\Windows\System32\notepad.exe".into()]);
             assert_eq!(a.selected, Some(0));
@@ -112,9 +115,14 @@ fn v013_manager_regression() {
             );
             command(a, 107, 0);
             assert!(a.capturing);
+            assert!(!a.capture_window.is_null());
+            assert_eq!(GetParent(handle(a, 107)), a.capture_window);
             capture_key(a, MOD_CONTROL | MOD_ALT, VK_F23 as u32);
             assert_eq!(a.config.hotkey_key, VK_F22 as u32);
-            assert_eq!(text(handle(a, 350)), tr(T::ShortcutBusy));
+            VIEW.with(|v| assert_eq!(v.borrow().status_key, Some(T::ShortcutBusy)));
+            assert!(a.capture_window.is_null());
+            assert_eq!(IsWindowVisible(handle(a, 107)), 0);
+            assert_eq!(GetParent(handle(a, 107)), a.manager);
             UnregisterHotKey(competitor, 90);
             DestroyWindow(competitor);
             command(a, 107, 0);

@@ -95,7 +95,7 @@ fn v016_resident_regression() {
         with_app(|a| {
             assert_ne!(IsWindowVisible(a.manager), 0);
             assert!(!handle(a, 157).is_null());
-            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 8);
+            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 6);
             change_language(a, Language::En);
             assert_eq!(text(handle(a, 157)), "⚙");
             change_language(a, Language::Ja);

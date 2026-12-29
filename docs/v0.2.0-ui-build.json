@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "revision": "Compact manager UI and settings menu",
+  "size_bytes": 703488,
+  "sha256": "7D8F983D8545F25798DF911BA16E30AB4C82919BAE8CCD7151935BAFB21669E4",
+  "initial_window_logical_px": {
+    "height": 780,
+    "width": 640
+  },
+  "normal_tests_passed": 37,
+  "native_regressions_passed": [
+    "v013_manager_regression",
+    "v015_appearance_regression",
+    "v016_resident_regression",
+    "v020_icon_regression"
+  ],
+  "gui_checked": [
+    "Compact layout",
+    "Settings language and hotkey entries",
+    "Hotkey capture dialog",
+    "Escape cancellation"
+  ],
+  "performance_remeasured": false,
+  "release_published": false
+}

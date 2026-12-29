@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(windows)]
+mod app_icon;
 mod composite;
 mod config;
 #[cfg(windows)]

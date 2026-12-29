@@ -1,0 +1,452 @@
+{
+  "version": "0.2.0",
+  "status": "Preparation candidate; no release or release tag created",
+  "environment": {
+    "observation": "Both managers observed through accessibility. Observer window used for idle sampling; accessibility session reset.",
+    "rust": "1.100.1",
+    "target": "x86_64-pc-windows-gnu",
+    "entries": 3,
+    "cpu": "percent of one logical CPU, about 2.3 second interval",
+    "os": "Windows 10 x64 10.0.19045",
+    "units": "bytes",
+    "metric": "Private Working Set from external QueryWorkingSet non-shared pages",
+    "dpi": 96,
+    "working_set_trimmed": false
+  },
+  "binaries": {
+    "v016": {
+      "sha256": "061DEA7CA69985D1101D57FFEBC8F7534C8079D89D370F08A8B52DDF780F7196",
+      "size_bytes": 591872
+    },
+    "v020": {
+      "sha256": "66EE8DF7DB9CE95DDF27DB9B758EAD0D09D04172AC96AFE13593B31E2A88DE58",
+      "size_bytes": 700928
+    }
+  },
+  "live_samples": {
+    "v016": [
+      {
+        "phase": "v016-startup",
+        "private_bytes": 1871872,
+        "working_set": 9781248,
+        "private_working_set": 1306624,
+        "gdi_objects": 10,
+        "user_objects": 7,
+        "cpu_100ns": 312500,
+        "manager_visible": false,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2524737
+      },
+      {
+        "phase": "v016-manager",
+        "private_bytes": 4878336,
+        "working_set": 77049856,
+        "private_working_set": 3719168,
+        "gdi_objects": 31,
+        "user_objects": 87,
+        "cpu_100ns": 2656250,
+        "manager_visible": true,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2791918
+      },
+      {
+        "phase": "v016-closed",
+        "private_bytes": 5058560,
+        "working_set": 77549568,
+        "private_working_set": 3948544,
+        "gdi_objects": 25,
+        "user_objects": 19,
+        "cpu_100ns": 15000000,
+        "manager_visible": false,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.3766224
+      }
+    ],
+    "v020": [
+      {
+        "phase": "v020-startup",
+        "private_bytes": 1961984,
+        "working_set": 10600448,
+        "private_working_set": 1396736,
+        "gdi_objects": 19,
+        "user_objects": 10,
+        "cpu_100ns": 156250,
+        "manager_visible": false,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2845802
+      },
+      {
+        "phase": "v020-manager",
+        "private_bytes": 5021696,
+        "working_set": 77348864,
+        "private_working_set": 3833856,
+        "gdi_objects": 37,
+        "user_objects": 89,
+        "cpu_100ns": 6718750,
+        "manager_visible": true,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2600853
+      },
+      {
+        "phase": "v020-closed",
+        "private_bytes": 5242880,
+        "working_set": 77807616,
+        "private_working_set": 4087808,
+        "gdi_objects": 31,
+        "user_objects": 21,
+        "cpu_100ns": 30468750,
+        "manager_visible": false,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.3200424
+      }
+    ]
+  },
+  "stress_v016": [
+    {
+      "phase": "startup",
+      "private_bytes": 1818624,
+      "working_set": 8765440,
+      "private_working_set": null,
+      "gdi_objects": 10,
+      "user_objects": 7,
+      "cpu_100ns": 156250,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_visible",
+      "private_bytes": 4902912,
+      "working_set": 74596352,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 89,
+      "cpu_100ns": 2187500,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "before_200_preview_updates",
+      "private_bytes": 4902912,
+      "working_set": 74629120,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 89,
+      "cpu_100ns": 2187500,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_200_preview_updates",
+      "private_bytes": 4898816,
+      "working_set": 74969088,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 87,
+      "cpu_100ns": 51718750,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_closed",
+      "private_bytes": 4538368,
+      "working_set": 74731520,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 22,
+      "cpu_100ns": 51718750,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "launcher_visible",
+      "private_bytes": 4878336,
+      "working_set": 74784768,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 22,
+      "cpu_100ns": 51718750,
+      "manager_visible": false,
+      "launcher_visible": true
+    },
+    {
+      "phase": "before_500_cycles",
+      "private_bytes": 4882432,
+      "working_set": 74825728,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 22,
+      "cpu_100ns": 51718750,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_30_cycles",
+      "private_bytes": 4882432,
+      "working_set": 74825728,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 22,
+      "cpu_100ns": 52500000,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_500_cycles",
+      "private_bytes": 4886528,
+      "working_set": 74792960,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 22,
+      "cpu_100ns": 65156250,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_20_manager_cycles",
+      "private_bytes": 4857856,
+      "working_set": 74948608,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 22,
+      "cpu_100ns": 79843750,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_40_manager_cycles",
+      "private_bytes": 4857856,
+      "working_set": 74948608,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 22,
+      "cpu_100ns": 97500000,
+      "manager_visible": false,
+      "launcher_visible": false
+    }
+  ],
+  "stress_v020": [
+    {
+      "phase": "startup",
+      "private_bytes": 1933312,
+      "working_set": 9510912,
+      "private_working_set": null,
+      "gdi_objects": 19,
+      "user_objects": 10,
+      "cpu_100ns": 156250,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_visible",
+      "private_bytes": 4702208,
+      "working_set": 74665984,
+      "private_working_set": null,
+      "gdi_objects": 37,
+      "user_objects": 91,
+      "cpu_100ns": 2656250,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "before_200_preview_updates",
+      "private_bytes": 4702208,
+      "working_set": 74694656,
+      "private_working_set": null,
+      "gdi_objects": 37,
+      "user_objects": 91,
+      "cpu_100ns": 2656250,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_200_preview_updates",
+      "private_bytes": 4694016,
+      "working_set": 74846208,
+      "private_working_set": null,
+      "gdi_objects": 37,
+      "user_objects": 89,
+      "cpu_100ns": 51718750,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_closed",
+      "private_bytes": 4521984,
+      "working_set": 74739712,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 24,
+      "cpu_100ns": 51875000,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "launcher_visible",
+      "private_bytes": 4661248,
+      "working_set": 74842112,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 24,
+      "cpu_100ns": 51875000,
+      "manager_visible": false,
+      "launcher_visible": true
+    },
+    {
+      "phase": "before_500_cycles",
+      "private_bytes": 4661248,
+      "working_set": 74842112,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 24,
+      "cpu_100ns": 52031250,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_30_cycles",
+      "private_bytes": 4665344,
+      "working_set": 74846208,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 24,
+      "cpu_100ns": 53125000,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_500_cycles",
+      "private_bytes": 4677632,
+      "working_set": 74817536,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 24,
+      "cpu_100ns": 70625000,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_20_manager_cycles",
+      "private_bytes": 5517312,
+      "working_set": 75190272,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 24,
+      "cpu_100ns": 86250000,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_40_manager_cycles",
+      "private_bytes": 4804608,
+      "working_set": 74805248,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 24,
+      "cpu_100ns": 102500000,
+      "manager_visible": false,
+      "launcher_visible": false
+    }
+  ],
+  "icon_sizes": [
+    16,
+    20,
+    24,
+    32,
+    40,
+    48,
+    64,
+    128,
+    256
+  ],
+  "artwork": [
+    {
+      "sha256": "3DF67669C64E5C726F0BA8C0118A129AEDF124621A9C41378247B90C07B11E50",
+      "size_bytes": 21448,
+      "file": "porta-128.png"
+    },
+    {
+      "sha256": "4466C1544465AC6AF6C3767B92284E05E4CD493DDCEE5C4A02325A0D9923CB89",
+      "size_bytes": 916,
+      "file": "porta-16.png"
+    },
+    {
+      "sha256": "61436BE3D95F65E4B16B414695902DC55FA566F3C76A4A13F5AA6E14A2F50CAF",
+      "size_bytes": 1261,
+      "file": "porta-20.png"
+    },
+    {
+      "sha256": "8D563087897801ED227EADDD667C3CF91C5FFE60540CF1F9BCA41BFBCED08C52",
+      "size_bytes": 1555,
+      "file": "porta-24.png"
+    },
+    {
+      "sha256": "6D8D2455A628D3AB6DBB464059DA4D4B50B444C335FF27D5FE5C75F53EA8CD00",
+      "size_bytes": 60027,
+      "file": "porta-256.png"
+    },
+    {
+      "sha256": "71681275F571C493DDD47281A78700F79CE65026CD6A4C19E3A6992FA9F4B67C",
+      "size_bytes": 2621,
+      "file": "porta-32.png"
+    },
+    {
+      "sha256": "4329B3D2F61CC8265FE86EB8983927602480B814737F7023AFA2BF6DC53D093B",
+      "size_bytes": 3738,
+      "file": "porta-40.png"
+    },
+    {
+      "sha256": "49B73B91A608156C83D4D15601D86342B4D71F688BB6510B57DE5B21AFB10B4B",
+      "size_bytes": 4811,
+      "file": "porta-48.png"
+    },
+    {
+      "sha256": "92C8AA3B0BECAE4C39C48BD2E9C812E253B55F6F28A60B1BB0F25413ED9DE764",
+      "size_bytes": 7446,
+      "file": "porta-64.png"
+    },
+    {
+      "sha256": "7B6E54A92B2BAB02DDB286423BCF33D889689B0354C883199559FD7E8349EF44",
+      "size_bytes": 1431,
+      "file": "porta-small-16.svg"
+    },
+    {
+      "sha256": "8B37E5557408C9E30281581E92F68550AADF50E04E1078F8EE15F0470DAFCF5F",
+      "size_bytes": 1615,
+      "file": "porta-small-20.svg"
+    },
+    {
+      "sha256": "451649EB113AB64A41B130FA9485C7789373E0CA287AAF6DC8B11BF211A787CC",
+      "size_bytes": 1465,
+      "file": "porta-small-24.svg"
+    },
+    {
+      "sha256": "6DE68C1F9F0BA91064732DA0EC9764F9E43E91EAFB619453FFF2D8E97563EF0B",
+      "size_bytes": 103973,
+      "file": "porta.ico"
+    },
+    {
+      "sha256": "FA814E23FD6A2E9D1596BC77B585D4C7686FAA5D02A4D3AD8DC1E922B5B03CEB",
+      "size_bytes": 383093,
+      "file": "porta.png"
+    },
+    {
+      "sha256": "E978FCC42B7141A839DD331E4E76B3B7A8AD9810D10879DA125046D383106266",
+      "size_bytes": 3111,
+      "file": "porta.svg"
+    },
+    {
+      "sha256": "F7A657309D3E2E46C6EC2FF6D6129E9B05317CF171D2BFA52E330844B8453151",
+      "size_bytes": 345438,
+      "file": "preview.png"
+    }
+  ],
+  "real_explorer_restart_tested": false,
+  "cache_deleted": false,
+  "release_published": false
+}

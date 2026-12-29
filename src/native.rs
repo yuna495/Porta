@@ -84,6 +84,7 @@ struct App {
     config: Config,
     path: PathBuf,
     manager: HWND,
+    app_icons: crate::app_icon::AppIcons,
     popup: HWND,
     tooltip: HWND,
     controls: BTreeMap<usize, HWND>,
@@ -104,6 +105,7 @@ struct App {
     hotkey_id: i32,
     hotkey_registered: bool,
     capturing: bool,
+    capture_window: HWND,
     test_dpi: Option<u32>,
     scroll: i32,
     hook: HHOOK,
@@ -140,9 +142,6 @@ unsafe fn status(a: &App, s: &str) {
         v.status_key = T::ALL.iter().copied().find(|k| tr(*k) == s);
         v.status_detail = None;
     });
-    if !handle(a, 350).is_null() {
-        SetWindowTextW(handle(a, 350), wide(s).as_ptr());
-    }
     InvalidateRect(a.manager, null(), 0);
 }
 unsafe fn status_error(a: &App, key: T, detail: &str) {
@@ -170,7 +169,7 @@ unsafe fn tray(hwnd: HWND, action: u32) -> bool {
     n.uID = 1;
     n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     n.uCallbackMessage = TRAY;
-    n.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+    n.hIcon = GetPropW(hwnd, wide(crate::app_icon::TRAY_PROPERTY).as_ptr()) as HICON;
     let tip = wide(tr(T::TrayTip));
     n.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(action, &n) != 0
@@ -217,6 +216,10 @@ unsafe fn ensure_tray(hwnd: HWND) -> bool {
     Shell_NotifyIconW(NIM_SETVERSION, &n) != 0
 }
 unsafe fn restore_tray(a: &mut App, fresh: bool) -> bool {
+    if let Ok(icons) = crate::app_icon::AppIcons::new(a.dpi, Some(&a.app_icons)) {
+        icons.attach(a.manager);
+        a.app_icons = icons;
+    }
     restore_tray_with(a, fresh, ensure_tray)
 }
 unsafe fn restore_tray_with(a: &mut App, fresh: bool, register: unsafe fn(HWND) -> bool) -> bool {
@@ -251,6 +254,41 @@ unsafe fn settings_menu(a: &mut App) {
     if menu.is_null() {
         return;
     }
+    let languages = CreatePopupMenu();
+    for (id, lang, key) in [
+        (152, Language::Ja, T::Japanese),
+        (153, Language::En, T::English),
+    ] {
+        AppendMenuW(
+            languages,
+            MF_STRING
+                | if a.config.language == lang {
+                    MF_CHECKED
+                } else {
+                    0
+                },
+            id,
+            wide(tr(key)).as_ptr(),
+        );
+    }
+    AppendMenuW(
+        menu,
+        MF_POPUP,
+        languages as usize,
+        wide(tr(T::LanguageSetting)).as_ptr(),
+    );
+    AppendMenuW(
+        menu,
+        MF_STRING,
+        107,
+        wide(&format!(
+            "{}: {}",
+            tr(T::HotkeySetting),
+            hotkey_name(a.config.hotkey_modifiers, a.config.hotkey_key)
+        ))
+        .as_ptr(),
+    );
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let blocked = state.blocked || state.unknown_approval;
     let checked = state.current && !blocked;
     AppendMenuW(
@@ -278,6 +316,31 @@ unsafe fn settings_menu(a: &mut App) {
     if state.registered && (!state.current || blocked) {
         AppendMenuW(menu, MF_STRING, 2, wide(tr(T::StartupRemove)).as_ptr());
     }
+    let last_error = VIEW.with(|v| {
+        let v = v.borrow();
+        matches!(
+            v.status_key,
+            Some(
+                T::ReadOnly
+                    | T::SaveFailed
+                    | T::NeedNamePath
+                    | T::NeedIconIndex
+                    | T::InvalidHex
+                    | T::InvalidSettings
+                    | T::InvalidAppearance
+                    | T::ShortcutBusy
+                    | T::HotkeyUnavailable
+                    | T::CaptureFailed
+                    | T::ColorDialogFailed
+                    | T::TrayFailed
+            )
+        )
+        .then(|| v.status.clone())
+    });
+    if let Some(error) = last_error {
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&error).as_ptr());
+    }
     let mut rect: RECT = zeroed();
     GetWindowRect(handle(a, 157), &mut rect);
     SetForegroundWindow(a.manager);
@@ -293,6 +356,10 @@ unsafe fn settings_menu(a: &mut App) {
     DestroyMenu(menu);
     PostMessageW(a.manager, WM_NULL, 0, 0);
     if choice == 0 {
+        return;
+    }
+    if [107, 152, 153].contains(&choice) {
+        command(a, choice as usize, 0);
         return;
     }
     // Re-read after the menu: another application may have changed Run while it was open.
@@ -343,6 +410,116 @@ unsafe fn register_hotkey(a: &mut App, mods: u32, key: u32) -> bool {
     a.config.hotkey_key = key;
     true
 }
+unsafe extern "system" fn capture_window_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+) -> LRESULT {
+    let owner = GetWindow(hwnd, GW_OWNER);
+    match msg {
+        WM_CLOSE => {
+            PostMessageW(owner, CANCEL_CAPTURE, 0, 0);
+            return 0;
+        }
+        WM_ACTIVATE if w & 0xffff == WA_INACTIVE as usize => {
+            PostMessageW(owner, CANCEL_CAPTURE, 0, 0);
+        }
+        CAPTURE | CANCEL_CAPTURE | WM_COMMAND => {
+            PostMessageW(owner, msg, w, l);
+            return 0;
+        }
+        WM_DRAWITEM => {
+            draw_item(&*(l as *const DRAWITEMSTRUCT));
+            return 1;
+        }
+        WM_CTLCOLORSTATIC => {
+            SetTextColor(w as HDC, g::MUTED);
+            SetBkColor(w as HDC, g::PANEL);
+            if let Some(b) = VIEW.with(|v| v.borrow().theme.as_ref().map(|t| t.panel)) {
+                return b as isize;
+            }
+        }
+        WM_ERASEBKGND => {
+            let mut r: RECT = zeroed();
+            GetClientRect(hwnd, &mut r);
+            g::fill(w as HDC, r, g::PANEL);
+            return 1;
+        }
+        _ => (),
+    }
+    DefWindowProcW(hwnd, msg, w, l)
+}
+unsafe fn open_capture_window(a: &mut App) -> bool {
+    let instance = GetModuleHandleW(null());
+    let class = wide("PortaHotkeySettings");
+    let mut wc: WNDCLASSW = zeroed();
+    wc.hInstance = instance;
+    wc.lpszClassName = class.as_ptr();
+    wc.lpfnWndProc = Some(capture_window_proc);
+    wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+    RegisterClassW(&wc);
+    let mut r: RECT = zeroed();
+    GetWindowRect(a.manager, &mut r);
+    let width = px(420, a.dpi);
+    let height = px(150, a.dpi);
+    let hwnd = CreateWindowExW(
+        WS_EX_TOOLWINDOW,
+        class.as_ptr(),
+        wide(tr(T::HotkeySetting)).as_ptr(),
+        WS_POPUP | WS_CAPTION | WS_SYSMENU,
+        r.left + (r.right - r.left - width) / 2,
+        r.top + (r.bottom - r.top - height) / 2,
+        width,
+        height,
+        a.manager,
+        null_mut(),
+        instance,
+        null(),
+    );
+    if hwnd.is_null() {
+        return false;
+    }
+    a.capture_window = hwnd;
+    let dark: BOOL = 1;
+    DwmSetWindowAttribute(
+        hwnd,
+        20,
+        &dark as *const _ as *const _,
+        size_of::<BOOL>() as u32,
+    );
+    let label = CreateWindowExW(
+        0,
+        wide("STATIC").as_ptr(),
+        wide(tr(T::CaptureGuide)).as_ptr(),
+        WS_CHILD | WS_VISIBLE,
+        px(16, a.dpi),
+        px(14, a.dpi),
+        px(380, a.dpi),
+        px(36, a.dpi),
+        hwnd,
+        null_mut(),
+        instance,
+        null(),
+    );
+    if let Some(font) = VIEW.with(|v| v.borrow().theme.as_ref().map(|t| t.normal)) {
+        SendMessageW(label, WM_SETFONT, font as usize, 0);
+    }
+    SetParent(handle(a, 107), hwnd);
+    SetWindowPos(
+        handle(a, 107),
+        null_mut(),
+        px(16, a.dpi),
+        px(60, a.dpi),
+        px(380, a.dpi),
+        px(32, a.dpi),
+        SWP_NOZORDER | SWP_SHOWWINDOW,
+    );
+    ShowWindow(hwnd, SW_SHOW);
+    SetForegroundWindow(hwnd);
+    SetFocus(handle(a, 107));
+    true
+}
 unsafe fn end_capture(a: &mut App) {
     if !a.hook.is_null() {
         UnhookWindowsHookEx(a.hook);
@@ -358,6 +535,13 @@ unsafe fn end_capture(a: &mut App) {
             wide(&hotkey_name(a.config.hotkey_modifiers, a.config.hotkey_key)).as_ptr(),
         );
         InvalidateRect(h, null(), 0);
+    }
+    if !a.capture_window.is_null() {
+        ShowWindow(h, SW_HIDE);
+        SetParent(h, a.manager);
+        let popup = a.capture_window;
+        a.capture_window = null_mut();
+        DestroyWindow(popup);
     }
     VIEW.with(|v| v.borrow_mut().capturing = false);
 }
@@ -520,7 +704,7 @@ unsafe fn build_manager(a: &mut App) {
     ] {
         create_control(a, id, "BUTTON", tr(key), WS_TABSTOP | BS_OWNERDRAW as u32);
     }
-    for (id, title) in [(107, ""), (151, ""), (157, "⚙"), (154, "‹"), (155, "›")] {
+    for (id, title) in [(107, ""), (157, "⚙"), (154, "‹"), (155, "›")] {
         create_control(a, id, "BUTTON", title, WS_TABSTOP | BS_OWNERDRAW as u32);
     }
     for (i, key) in [
@@ -564,7 +748,6 @@ unsafe fn build_manager(a: &mut App) {
             WS_TABSTOP | BS_OWNERDRAW as u32,
         );
     }
-    create_control(a, 350, "STATIC", "", 0x4000 /* SS_ENDELLIPSIS */);
     create_control(
         a,
         351,
@@ -580,7 +763,6 @@ unsafe fn build_manager(a: &mut App) {
         2 | 0x0100, /* SS_RIGHT | SS_NOTIFY */
     );
     let small = VIEW.with(|v| v.borrow().theme.as_ref().unwrap().small);
-    SendMessageW(handle(a, 350), WM_SETFONT, small as usize, 0);
     SendMessageW(handle(a, 351), WM_SETFONT, small as usize, 0);
     SendMessageW(handle(a, 352), WM_SETFONT, small as usize, 0);
     create_control(a, 160, "PortaPreview", "", WS_TABSTOP);
@@ -767,22 +949,13 @@ unsafe fn localize(a: &mut App) {
         .as_ptr(),
     );
     sync_appearance_controls(a);
-    let language_name = a
-        .config
-        .language
-        .text(if a.config.language == Language::Ja {
-            T::Japanese
-        } else {
-            T::English
-        });
-    SetWindowTextW(handle(a, 151), wide(&format!("{language_name} ▼")).as_ptr());
     let key_name = if a.capturing {
         tr(T::CaptureWaiting).to_string()
     } else {
         hotkey_name(a.config.hotkey_modifiers, a.config.hotkey_key)
     };
     SetWindowTextW(handle(a, 107), wide(&key_name).as_ptr());
-    let message = VIEW.with(|v| {
+    VIEW.with(|v| {
         let mut v = v.borrow_mut();
         let key = v.status_key.unwrap_or(T::Idle);
         let value = if let Some(detail) = &v.status_detail {
@@ -794,7 +967,6 @@ unsafe fn localize(a: &mut App) {
         v.status_key = Some(key);
         value
     });
-    SetWindowTextW(handle(a, 350), wide(&message).as_ptr());
     SetWindowTextW(handle(a, 157), wide("⚙").as_ptr());
     manager_tips(a);
     tray(a.manager, NIM_MODIFY);
@@ -828,8 +1000,6 @@ unsafe fn manager_tips(a: &mut App) {
     SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, px(420, a.dpi) as isize);
     for (id, key) in [
         (157, T::AppSettings),
-        (151, T::LanguageHint),
-        (107, T::HotkeyHint),
         (160, T::PreviewHelp),
         (351, T::ZoomHint),
         (352, T::PageHint),
@@ -933,7 +1103,7 @@ unsafe fn layout_manager(a: &mut App) {
             && advanced
             && pager
             && (!detail || a.selected.is_some())
-            && (fixed || y >= 72);
+            && (fixed || y >= 12);
         SetWindowPos(
             handle(a, id),
             null_mut(),
@@ -950,6 +1120,9 @@ unsafe fn layout_manager(a: &mut App) {
                     SWP_HIDEWINDOW
                 },
         );
+    }
+    if !a.capturing {
+        ShowWindow(handle(a, 107), SW_HIDE);
     }
     update_preview_caption(a);
     // A full subtree invalidation prevents Win32's valid-pixel copies from leaving
@@ -1350,7 +1523,7 @@ unsafe fn draw_manager(hwnd: HWND) {
             let label = |key| v.language.text(key);
             g::fill(dc, r, g::BG);
             let saved = SaveDC(dc);
-            IntersectClipRect(dc, 0, s(72), r.right, r.bottom);
+            IntersectClipRect(dc, 0, s(12), r.right, r.bottom);
             SetViewportOrgEx(dc, 0, -s(v.scroll), null_mut());
             for panel in [m.editor, m.launcher] {
                 g::rounded(
@@ -1397,7 +1570,7 @@ unsafe fn draw_manager(hwnd: HWND) {
                 dc,
                 t.heading,
                 label(T::Launcher),
-                g::rect(s(32), s(87), s(w - 320), s(22)),
+                g::rect(s(32), s(27), s(w - 360), s(22)),
                 g::TEXT,
                 DT_SINGLELINE,
             );
@@ -1416,15 +1589,6 @@ unsafe fn draw_manager(hwnd: HWND) {
                 DT_LEFT | DT_WORDBREAK,
             );
             RestoreDC(dc, saved);
-            g::fill(dc, g::rect(0, 0, r.right, s(44)), g::BG);
-            g::label(
-                dc,
-                t.title,
-                "Porta",
-                g::rect(s(20), s(10), s(170), s(36)),
-                g::TEXT,
-                DT_SINGLELINE,
-            );
         });
     }
     EndPaint(hwnd, &ps);
@@ -1827,8 +1991,12 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
             );
             SetWindowTextW(handle(a, 107), wide(tr(T::CaptureWaiting)).as_ptr());
             VIEW.with(|v| v.borrow_mut().capturing = true);
-            SetFocus(handle(a, 107));
-            status(a, tr(T::CaptureGuide));
+            if !open_capture_window(a) {
+                end_capture(a);
+                status(a, tr(T::CaptureFailed));
+            } else {
+                status(a, tr(T::CaptureGuide));
+            }
         }
         140..=143 | 196..=198 | 210..=212 if notification == EN_CHANGE as usize => edit_settings(a),
         190 => {
@@ -1969,6 +2137,12 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
     }
 }
 unsafe fn sync_dpi(a: &mut App, dpi: u32) {
+    if let Ok(icons) = crate::app_icon::AppIcons::new(a.test_dpi.unwrap_or(dpi), Some(&a.app_icons))
+    {
+        icons.attach(a.manager);
+        a.app_icons = icons;
+        tray(a.manager, NIM_MODIFY);
+    }
     if a.controls.is_empty() {
         a.dpi = dpi;
         return;
@@ -2160,6 +2334,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return Some(0);
         }
         match msg {
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE if hwnd == a.manager => {
+                restore_tray(a, true);
+                Some(0)
+            }
             WM_TIMER if hwnd == a.manager && w == TRAY_RETRY => {
                 restore_tray(a, false);
                 Some(0)
@@ -2381,17 +2559,21 @@ unsafe fn create_app(
     let draft = config.launcher.clone();
     let instance = GetModuleHandleW(null());
     let class = wide("PortaNative");
-    let mut wc: WNDCLASSW = zeroed();
+    let mut wc: WNDCLASSEXW = zeroed();
+    wc.cbSize = size_of::<WNDCLASSEXW>() as u32;
     wc.lpfnWndProc = Some(proc);
     wc.hInstance = instance;
     wc.lpszClassName = class.as_ptr();
     wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
-    wc.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
-    RegisterClassW(&wc);
+    wc.hIcon = crate::app_icon::class_icon(32);
+    wc.hIconSm = crate::app_icon::class_icon(16);
+    RegisterClassExW(&wc);
     let preview_class = wide("PortaPreview");
     wc.lpszClassName = preview_class.as_ptr();
-    RegisterClassW(&wc);
+    RegisterClassExW(&wc);
     let dpi = test_dpi.unwrap_or(GetDpiForSystem().max(96));
+    let app_icons = crate::app_icon::AppIcons::new(dpi, None)
+        .map_err(|e| format!("{}: {e}", tr(T::WindowFailed)))?;
     let mut cursor: POINT = zeroed();
     GetCursorPos(&mut cursor);
     let mut monitor: MONITORINFO = zeroed();
@@ -2402,7 +2584,7 @@ unsafe fn create_app(
     );
     let work = monitor.rcWork;
     let width = px(640, dpi).min((work.right - work.left - px(24, dpi)).max(320));
-    let height = px(840, dpi).min((work.bottom - work.top - px(24, dpi)).max(320));
+    let height = px(780, dpi).min((work.bottom - work.top - px(24, dpi)).max(320));
     let manager = CreateWindowExW(
         WS_EX_ACCEPTFILES,
         class.as_ptr(),
@@ -2417,6 +2599,7 @@ unsafe fn create_app(
         instance,
         null(),
     );
+    app_icons.attach(manager);
     SetWindowTheme(manager, wide("DarkMode_Explorer").as_ptr(), null());
     let popup = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
@@ -2484,6 +2667,7 @@ unsafe fn create_app(
         config,
         path,
         manager,
+        app_icons,
         popup,
         tooltip,
         controls: BTreeMap::new(),
@@ -2504,6 +2688,7 @@ unsafe fn create_app(
         hotkey_id: 1,
         hotkey_registered: false,
         capturing: false,
+        capture_window: null_mut(),
         test_dpi,
         scroll: 0,
         hook: null_mut(),
@@ -2533,6 +2718,7 @@ unsafe fn destroy_app(mut a: App) {
     a.icons.clear();
     DestroyWindow(a.tooltip);
     DestroyWindow(a.popup);
+    RemovePropW(a.manager, wide(crate::app_icon::TRAY_PROPERTY).as_ptr());
     DestroyWindow(a.manager);
 }
 pub fn run() {
@@ -2994,6 +3180,9 @@ mod v015_tests;
 #[cfg(test)]
 #[path = "native_v016_tests.rs"]
 mod v016_tests;
+#[cfg(test)]
+#[path = "native_v020_tests.rs"]
+mod v020_tests;
 unsafe fn change_language(a: &mut App, language: Language) {
     cancel_drag(a, false);
     end_capture(a);
@@ -3212,7 +3401,7 @@ unsafe fn focus_details(a: &mut App) {
         preview_pages(a) > 1,
         a.appearance_open,
     );
-    a.scroll = (m.editor.y - 80).max(0);
+    a.scroll = (m.editor.y - 20).max(0);
     layout_manager(a);
     SetFocus(handle(a, 120));
 }

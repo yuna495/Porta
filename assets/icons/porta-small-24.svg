@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<title>Porta optical 24px</title><defs>
+<linearGradient id="bg" x2=".8" y2="1"><stop stop-color="#515A79"/><stop offset=".55" stop-color="#202136"/><stop offset="1" stop-color="#49408A"/></linearGradient>
+<linearGradient id="p" x2=".4" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#CEB6FF"/></linearGradient></defs>
+<path d="M6.14 0.5H17.86Q23.5 0.5 23.5 6.14V17.86Q23.5 23.5 17.86 23.5H6.14Q0.5 23.5 0.5 17.86V6.14Q0.5 0.5 6.14 0.5Z" fill="url(#bg)" stroke="#9699CD" stroke-width=".5"/>
+<path transform="scale(1.5)" fill="url(#p)" fill-rule="evenodd" d="M4.2 2.5H9.1C12 2.5 13.6 4.5 13.6 7.1C13.6 9.8 11.8 11.2 9.3 11.2H5.5V12.7C5.5 13.5 4.5 14.2 3.6 14.3C3.2 14.4 3 14.2 3 13.8V3.8C3 3 3.4 2.5 4.2 2.5Z M5.4 10.1H9.5C11 10.1 11.9 9 11.9 7.1C11.9 5.1 10.9 3.9 9.1 3.9H5.9C5.6 3.9 5.4 4.2 5.4 4.5Z"/>
+<g fill="#BBA3FA"><path d="M9.605 7.1H11.145Q11.75 7.1 11.75 7.705V9.245Q11.75 9.85 11.145 9.85H9.605Q9 9.85 9 9.245V7.705Q9 7.1 9.605 7.1Z"/><path d="M13.855 7.1H15.395Q16 7.1 16 7.705V9.245Q16 9.85 15.395 9.85H13.855Q13.25 9.85 13.25 9.245V7.705Q13.25 7.1 13.855 7.1Z"/><path d="M9.605 11.35H11.145Q11.75 11.35 11.75 11.955V13.495Q11.75 14.1 11.145 14.1H9.605Q9 14.1 9 13.495V11.955Q9 11.35 9.605 11.35Z"/><path d="M13.855 11.35H15.395Q16 11.35 16 11.955V13.495Q16 14.1 15.395 14.1H13.855Q13.25 14.1 13.25 13.495V11.955Q13.25 11.35 13.855 11.35Z"/></g></svg>

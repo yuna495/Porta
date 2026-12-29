@@ -33,9 +33,9 @@ impl ManagerLayout {
         let half = (inner - 12) / 2;
         let canvas = Rect::new(
             32,
-            132,
+            72,
             inner,
-            (h - if selected { 470 } else { 380 }).clamp(184, 360),
+            (h - if selected { 410 } else { 320 }).clamp(184, 360),
         );
         let bottom = canvas.y + canvas.h;
         let settings = bottom + 56;
@@ -49,12 +49,9 @@ impl ManagerLayout {
             (w - 132, w - 80)
         };
         let mut controls = vec![
-            (107, Rect::new(w - 260, 14, 208, 32), true),
-            (157, Rect::new(w - 44, 14, 28, 32), true),
-            (151, Rect::new(w - 404, 14, 132, 32), true),
-            (350, Rect::new(24, 48, w - 48, 18), true),
-            (101, Rect::new(w - 280, 84, 116, 32), false),
-            (108, Rect::new(w - 156, 84, 124, 32), false),
+            (157, Rect::new(w - 60, 24, 28, 32), false),
+            (101, Rect::new(w - 320, 24, 116, 32), false),
+            (108, Rect::new(w - 196, 24, 124, 32), false),
             (160, canvas, false),
             (351, Rect::new(zoom_x, bottom + 12, 48, 18), false),
             (352, Rect::new(page_x, bottom + 12, 48, 18), false),
@@ -141,7 +138,7 @@ impl ManagerLayout {
         controls.push((191, Rect::new(w - 300, settings + 208, 268, 30), false));
         Self {
             editor: Rect::new(16, e, w - 32, editor_bottom - e),
-            launcher: Rect::new(16, 72, w - 32, launcher_bottom - 72),
+            launcher: Rect::new(16, 12, w - 32, launcher_bottom - 12),
             canvas,
             icon: Rect::new(32, e + 18, 40, 40),
             content_height: editor_bottom + 12,
@@ -185,7 +182,9 @@ mod tests {
                             assert!(r.w > 0 && r.x >= 0 && r.x + r.w <= w);
                         }
                         let get = |id| m.controls.iter().find(|c| c.0 == id).unwrap().1;
-                        assert!(get(151).x + get(151).w < get(107).x);
+                        assert!(get(108).x + get(108).w < get(157).x);
+                        assert!(!m.controls.iter().any(|c| [107, 151, 350].contains(&c.0)));
+                        assert_eq!(m.launcher.y, 12);
                         assert!(get(177).x + get(177).w < get(150).x);
                         assert!(get(351).x + get(351).w <= get(352).x);
                     }

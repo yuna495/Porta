@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Porta — P and icon palette</title>
+  <desc>Outlined P with four equal lavender tiles, on a navy and violet rounded square. The outside is transparent.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0.85" y2="1">
+      <stop stop-color="#414760"/>
+      <stop offset="0.48" stop-color="#16172B"/>
+      <stop offset="1" stop-color="#292253"/>
+    </linearGradient>
+    <radialGradient id="upper-light" cx="0.04" cy="0" r="0.75">
+      <stop stop-color="#A3B3DF" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#A3B3DF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lower-violet" cx="0.98" cy="1.02" r="0.68">
+      <stop stop-color="#6B57DD" stop-opacity="0.8"/>
+      <stop offset="0.65" stop-color="#5246AE" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#5246AE" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#D5DCFC" stop-opacity="0.85"/>
+      <stop offset="0.45" stop-color="#8586B1" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#9182ED" stop-opacity="0.75"/>
+    </linearGradient>
+    <linearGradient id="letter" x1="0.2" y1="0" x2="0.6" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="0.42" stop-color="#F0ECFC"/>
+      <stop offset="0.78" stop-color="#D1C0F8"/>
+      <stop offset="1" stop-color="#B99CF1"/>
+    </linearGradient>
+    <linearGradient id="tiles" gradientUnits="userSpaceOnUse" x1="412" y1="310" x2="640" y2="538">
+      <stop stop-color="#DDD7FF"/>
+      <stop offset="0.5" stop-color="#BCAAF8"/>
+      <stop offset="1" stop-color="#9A7DEA"/>
+    </linearGradient>
+    <path id="square" d="M246 16H778C914 16 1008 110 1008 246V778C1008 914 914 1008 778 1008H246C110 1008 16 914 16 778V246C16 110 110 16 246 16Z"/>
+  </defs>
+  <g id="backplate">
+    <use href="#square" fill="url(#background)"/>
+    <use href="#square" fill="url(#upper-light)"/>
+    <use href="#square" fill="url(#lower-violet)"/>
+    <use href="#square" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  </g>
+  <path id="p" fill="url(#letter)" fill-rule="evenodd" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="2"
+    d="M274 160H580C750 160 850 268 850 432C850 594 748 704 576 704H344V790C344 854 277 897 231 905C216 908 212 896 212 882V220C212 181 235 160 274 160Z M344 599H570C668 599 735 528 735 432C735 337 668 260 570 260H380C356 260 344 274 344 297Z"/>
+  <g id="palette" fill="url(#tiles)" stroke="#F4EFFF" stroke-opacity="0.65" stroke-width="2">
+    <path d="M438 323H482Q508 323 508 349V393Q508 419 482 419H438Q412 419 412 393V349Q412 323 438 323Z"/>
+    <path d="M570 323H614Q640 323 640 349V393Q640 419 614 419H570Q544 419 544 393V349Q544 323 570 323Z"/>
+    <path d="M438 455H482Q508 455 508 481V525Q508 551 482 551H438Q412 551 412 525V481Q412 455 438 455Z"/>
+    <path d="M570 455H614Q640 455 640 481V525Q640 551 614 551H570Q544 551 544 525V481Q544 455 570 455Z"/>
+  </g>
+</svg>

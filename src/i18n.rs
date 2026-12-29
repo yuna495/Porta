@@ -56,6 +56,8 @@ macro_rules! catalog{($($key:ident=>($ja:literal,$en:literal)),*$(,)?)=>{
     impl Text{pub const ALL:&'static[Self]=&[$(Self::$key),*];fn pair(self)->(&'static str,&'static str){match self{$(Self::$key=>($ja,$en)),*}}}
 }}
 catalog! {
+    LanguageSetting=>("表示言語","Language"),
+    HotkeySetting=>("ランチャーのホットキー","Launcher shortcut"),
     AppSettings=>("アプリ設定","App settings"),
     LaunchAtSignIn=>("Windowsログイン時に起動","Launch at Windows sign-in"),
     StartupOldPath=>("別のパスの登録があります。クリックで現在のEXEへ更新します。","A different command is registered. Click to use this executable."),
@@ -79,7 +81,7 @@ catalog! {
     CaptureFailed=>("キー入力を開始できません。もう一度お試しください。","Could not start shortcut capture. Please try again."),
     CaptureWaiting=>("キーを押してください…","Press a shortcut…"),
     CaptureGuide=>("キーの組み合わせを押してください。Escでキャンセルします。","Press a key combination. Esc cancels."),
-    HotkeyUnavailable=>("ホットキーを登録できません。ヘッダーから変更してください。","Could not register the shortcut. Change it in the header."),
+    HotkeyUnavailable=>("ホットキーを登録できません。歯車メニューから変更してください。","Could not register the shortcut. Change it in the settings menu."),
     HotkeyHint=>("クリックしてホットキーを変更","Click to record a shortcut"),
     LanguageHint=>("表示言語を選択","Choose a display language"),
     Japanese=>("日本語","日本語"),English=>("English","English"),
