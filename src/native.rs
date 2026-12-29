@@ -383,7 +383,6 @@ unsafe fn build_manager(a: &mut App) {
     for (id, key) in [
         (101, T::AddFile),
         (108, T::AddFolder),
-        (102, T::AddPath),
         (103, T::Save),
         (104, T::Delete),
         (109, T::DetailsClosed),
@@ -391,7 +390,7 @@ unsafe fn build_manager(a: &mut App) {
     ] {
         create_control(a, id, "BUTTON", tr(key), WS_TABSTOP | BS_OWNERDRAW as u32);
     }
-    for (id, title) in [(107, ""), (151, ""), (154, "‹"), (155, "›"), (156, "")] {
+    for (id, title) in [(107, ""), (151, ""), (154, "‹"), (155, "›")] {
         create_control(a, id, "BUTTON", title, WS_TABSTOP | BS_OWNERDRAW as u32);
     }
     for (i, key) in [
@@ -436,10 +435,12 @@ unsafe fn build_manager(a: &mut App) {
         );
     }
     create_control(a, 350, "STATIC", "", 0x4000 /* SS_ENDELLIPSIS */);
-    create_control(a, 351, "STATIC", "", 2 /* SS_RIGHT */);
+    create_control(a, 351, "STATIC", "", 2 | 0x0100 /* SS_RIGHT | SS_NOTIFY */);
+    create_control(a, 352, "STATIC", "", 2 | 0x0100 /* SS_RIGHT | SS_NOTIFY */);
     let small = VIEW.with(|v| v.borrow().theme.as_ref().unwrap().small);
     SendMessageW(handle(a, 350), WM_SETFONT, small as usize, 0);
     SendMessageW(handle(a, 351), WM_SETFONT, small as usize, 0);
+    SendMessageW(handle(a, 352), WM_SETFONT, small as usize, 0);
     create_control(a, 160, "PortaPreview", "", WS_TABSTOP);
     DragAcceptFiles(handle(a, 160), 1);
     write_settings(a);
@@ -465,11 +466,9 @@ unsafe fn localize(a: &mut App) {
     for (id, key) in [
         (101, T::AddFile),
         (108, T::AddFolder),
-        (102, T::AddPath),
         (103, T::Save),
         (104, T::Delete),
         (150, T::Apply),
-        (156, T::SelectedPage),
         (300, T::Name),
         (301, T::Target),
         (302, T::Arguments),
@@ -554,9 +553,10 @@ unsafe fn manager_tips(a: &mut App) {
         (151, T::LanguageHint),
         (107, T::HotkeyHint),
         (160, T::PreviewHelp),
+        (351, T::ZoomHint),
+        (352, T::PageHint),
         (154, T::PreviousPage),
         (155, T::NextPage),
-        (156, T::SelectedPage),
     ] {
         a.manager_tips.push(wide(tr(key)));
         let mut ti: TTTOOLINFOW = zeroed();
@@ -595,8 +595,14 @@ unsafe fn layout_manager(a: &mut App) {
     GetClientRect(a.manager, &mut r);
     let actual_h = r.bottom * 96 / a.dpi as i32;
     let w = r.right * 96 / a.dpi as i32;
-    let layout =
-        crate::manager_layout::ManagerLayout::new(w, actual_h, a.advanced, a.selected.is_some());
+    let multi_page = preview_pages(a) > 1;
+    let layout = crate::manager_layout::ManagerLayout::new(
+        w,
+        actual_h,
+        a.advanced,
+        a.selected.is_some(),
+        multi_page,
+    );
     a.scroll = a.scroll.clamp(0, (layout.content_height - actual_h).max(0));
     let si = SCROLLINFO {
         cbSize: size_of::<SCROLLINFO>() as u32,
@@ -615,6 +621,7 @@ unsafe fn layout_manager(a: &mut App) {
         actual_h,
         a.advanced,
         a.selected.is_some(),
+        multi_page,
     );
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
@@ -636,10 +643,11 @@ unsafe fn layout_manager(a: &mut App) {
     });
     for (id, r, fixed) in layout.controls {
         let y = if fixed { r.y } else { r.y - a.scroll };
-        let advanced = ![124, 125, 304, 305].contains(&id) || a.advanced;
+        let advanced = ![122, 123, 124, 125, 302, 303, 304, 305].contains(&id) || a.advanced;
         let detail =
             (120..126).contains(&id) || (300..306).contains(&id) || [103, 104, 109].contains(&id);
-        let visible = advanced && (!detail || a.selected.is_some()) && (fixed || y >= 72);
+        let pager = ![154, 155].contains(&id) || multi_page;
+        let visible = advanced && pager && (!detail || a.selected.is_some()) && (fixed || y >= 72);
         SetWindowPos(
             handle(a, id),
             null_mut(),
@@ -726,24 +734,29 @@ unsafe fn preview_transform(a: &App) -> PreviewTransform {
     GetClientRect(handle(a, 160), &mut r);
     PreviewTransform::fit(a.draft_grid, r.right, r.bottom, px(8, a.dpi))
 }
+fn preview_pages(a: &App) -> usize {
+    a.config
+        .entries
+        .len()
+        .max(1)
+        .div_ceil(a.draft_grid.capacity().max(1))
+}
 unsafe fn update_preview_caption(a: &App) {
     if a.controls.is_empty() {
         return;
     }
-    let pages = a
-        .config
-        .entries
-        .len()
-        .max(1)
-        .div_ceil(a.draft_grid.capacity().max(1));
+    let pages = preview_pages(a);
     let zoom = preview_transform(a).percent();
+    SetWindowTextW(handle(a, 351), wide(&format!("{zoom}%")).as_ptr());
     SetWindowTextW(
-        handle(a, 351),
-        wide(&format!("{} / {} · {}%", a.preview_page + 1, pages, zoom)).as_ptr(),
+        handle(a, 352),
+        wide(&format!("{}/{}", a.preview_page + 1, pages)).as_ptr(),
     );
+    let multi = pages > 1;
+    ShowWindow(handle(a, 154), if multi { SW_SHOW } else { SW_HIDE });
+    ShowWindow(handle(a, 155), if multi { SW_SHOW } else { SW_HIDE });
     EnableWindow(handle(a, 154), (a.preview_page > 0) as i32);
     EnableWindow(handle(a, 155), (a.preview_page + 1 < pages) as i32);
-    EnableWindow(handle(a, 156), a.selected.is_some() as i32);
     VIEW.with(|v| v.borrow_mut().preview_zoom = zoom);
 }
 unsafe fn update_preview(a: &mut App) {
@@ -1007,8 +1020,14 @@ unsafe fn draw_manager(hwnd: HWND) {
             let s = |n| px(n, dpi);
             let w = r.right * 96 / dpi as i32;
             let h = r.bottom * 96 / dpi as i32;
-            let m =
-                crate::manager_layout::ManagerLayout::new(w, h, v.advanced, v.selected.is_some());
+            let multi_page = v.names.len().max(1).div_ceil(v.draft_grid.capacity().max(1)) > 1;
+            let m = crate::manager_layout::ManagerLayout::new(
+                w,
+                h,
+                v.advanced,
+                v.selected.is_some(),
+                multi_page,
+            );
             let label = |key| v.language.text(key);
             g::fill(dc, r, g::BG);
             let saved = SaveDC(dc);
@@ -1058,23 +1077,24 @@ unsafe fn draw_manager(hwnd: HWND) {
             g::label(
                 dc,
                 t.heading,
-                &format!("{}  {}", label(T::Apps), v.names.len()),
-                g::rect(s(32), s(87), s(w - 444), s(22)),
+                label(T::Launcher),
+                g::rect(s(32), s(87), s(w - 320), s(22)),
                 g::TEXT,
                 DT_SINGLELINE,
             );
+            let right_reserved = if multi_page { 204 } else { 140 };
             g::label(
                 dc,
                 t.small,
                 label(T::PreviewHint),
                 g::rect(
                     s(32),
-                    s(m.canvas.y + m.canvas.h + 106),
-                    s(m.canvas.w),
-                    s(18),
+                    s(m.canvas.y + m.canvas.h + 12),
+                    s((w - 32 - right_reserved).max(80)),
+                    s(28),
                 ),
                 g::MUTED,
-                DT_SINGLELINE | DT_END_ELLIPSIS,
+                DT_LEFT | DT_WORDBREAK,
             );
             RestoreDC(dc, saved);
             g::fill(dc, g::rect(0, 0, r.right, s(44)), g::BG);
@@ -1364,13 +1384,6 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
         203 => PostQuitMessage(0),
         101 => file_picker(a),
         108 => folder_picker(a),
-        102 => {
-            if let Some(path) = crate::dialog::prompt_path(a.manager) {
-                if !path.trim().is_empty() {
-                    add_paths(a, vec![path]);
-                }
-            }
-        }
         181 => focus_details(a),
         103 => {
             if !a.writable {
@@ -1540,15 +1553,6 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
         153 => change_language(a, Language::En),
         154 => change_page(a, -1),
         155 => change_page(a, 1),
-        156 => {
-            if let Some(i) = a.selected {
-                a.preview_page = i / a.draft_grid.capacity().max(1);
-                a.scroll = 0;
-                layout_manager(a);
-                update_preview(a);
-                SetFocus(handle(a, 160));
-            }
-        }
         170..=177 => {
             let index = (id - 170) / 2;
             let mut values = [
@@ -2799,6 +2803,7 @@ unsafe fn focus_details(a: &mut App) {
         r.bottom * 96 / a.dpi as i32,
         a.advanced,
         true,
+        preview_pages(a) > 1,
     );
     a.scroll = (m.editor.y - 80).max(0);
     layout_manager(a);

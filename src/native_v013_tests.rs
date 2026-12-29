@@ -53,8 +53,6 @@ fn v013_manager_regression() {
                 assert!(canvas.bottom >= px(184, dpi));
                 focus_details(a);
                 assert_eq!(GetFocus(), handle(a, 120));
-                command(a, 156, 0);
-                assert_eq!(a.scroll, 0);
             }
             a.test_dpi = Some(96);
             sync_dpi(a, 96);
@@ -71,10 +69,14 @@ fn v013_manager_regression() {
             select(a, Some(1));
             focus_details(a);
             assert_eq!(GetFocus(), handle(a, 120));
-            command(a, 156, 0);
-            assert_eq!(a.scroll, 0);
             select(a, Some(3));
             SetWindowTextW(handle(a, 120), wide("未保存の表示名").as_ptr());
+            command(a, 109, 0);
+            assert!(a.advanced);
+            assert_eq!(text(handle(a, 120)), "未保存の表示名");
+            command(a, 109, 0);
+            assert!(!a.advanced);
+            assert_eq!(text(handle(a, 120)), "未保存の表示名");
             change_language(a, Language::En);
             assert_eq!(text(handle(a, 103)), "Save");
             assert_eq!(text(handle(a, 120)), "未保存の表示名");
