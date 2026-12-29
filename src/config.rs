@@ -15,6 +15,35 @@ pub struct Entry {
     pub icon_path: String,
     #[serde(default)]
     pub icon_index: i32,
+    /// Original shortcut, retained independently from an explicit icon resource.
+    #[serde(default)]
+    pub source_path: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LauncherSettings {
+    pub icon_size: u32,
+    pub cell_size: u32,
+    pub max_columns: u32,
+    pub opacity: u32,
+}
+impl Default for LauncherSettings {
+    fn default() -> Self {
+        Self {
+            icon_size: 32,
+            cell_size: 48,
+            max_columns: 6,
+            opacity: 96,
+        }
+    }
+}
+impl LauncherSettings {
+    pub fn normalize(&mut self) {
+        self.icon_size = self.icon_size.clamp(16, 64);
+        self.cell_size = self.cell_size.clamp(24, 96).max(self.icon_size + 8);
+        self.max_columns = self.max_columns.clamp(1, 12);
+        self.opacity = self.opacity.clamp(40, 100);
+    }
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,6 +52,7 @@ pub struct Config {
     pub hotkey_modifiers: u32,
     pub hotkey_key: u32,
     pub entries: Vec<Entry>,
+    pub launcher: LauncherSettings,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -31,6 +61,7 @@ impl Default for Config {
             hotkey_modifiers: 4,
             hotkey_key: 32,
             entries: vec![],
+            launcher: LauncherSettings::default(),
         }
     }
 }
@@ -45,12 +76,14 @@ pub fn load(path: &Path) -> Result<Config, String> {
         return Ok(c);
     }
     let data = fs::read(path).map_err(|e| e.to_string())?;
-    serde_json::from_slice(&data).map_err(|e| {
+    let mut config: Config = serde_json::from_slice(&data).map_err(|e| {
         format!(
             "設定を読み込めません。元ファイルを保持しています。\n{}\n{e}",
             path.display()
         )
-    })
+    })?;
+    config.launcher.normalize();
+    Ok(config)
 }
 pub fn save(path: &Path, config: &Config) -> Result<(), String> {
     fs::create_dir_all(path.parent().ok_or("保存先が不正です")?).map_err(|e| e.to_string())?;
@@ -117,5 +150,40 @@ mod tests {
     fn defaults() {
         let c: Config = serde_json::from_str("{}").unwrap();
         assert_eq!((c.hotkey_modifiers, c.hotkey_key), (4, 32));
+        assert_eq!(c.launcher, LauncherSettings::default());
+    }
+    #[test]
+    fn v010_compatibility() {
+        let old = r#"{"version":1,"hotkey_modifiers":4,"hotkey_key":32,"entries":[{"name":"旧設定","target":"D:\\日本語.exe","arguments":"--ok","working_directory":"D:\\","icon_path":"D:\\old.lnk","icon_index":2}]}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(c.entries[0].icon_index, 2);
+        assert_eq!(c.launcher.icon_size, 32);
+        assert!(c.entries[0].source_path.is_empty());
+    }
+    #[test]
+    fn settings_bounds_and_roundtrip() {
+        let mut c = Config::default();
+        c.launcher = LauncherSettings {
+            icon_size: 999,
+            cell_size: 1,
+            max_columns: 0,
+            opacity: 0,
+        };
+        c.launcher.normalize();
+        assert_eq!(
+            (
+                c.launcher.icon_size,
+                c.launcher.cell_size,
+                c.launcher.max_columns,
+                c.launcher.opacity
+            ),
+            (64, 72, 1, 40)
+        );
+        assert_eq!(
+            serde_json::from_str::<Config>(&serde_json::to_string(&c).unwrap())
+                .unwrap()
+                .launcher,
+            c.launcher
+        );
     }
 }

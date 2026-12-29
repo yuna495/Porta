@@ -1,0 +1,209 @@
+{
+  "os": "10.0.19045.0",
+  "rust": "1.100.1 x86_64-pc-windows-gnu",
+  "metric": "Private working set: QueryWorkingSet pages with Shared=0, 4096 bytes/page",
+  "units": "bytes",
+  "entries": 3,
+  "steady_cpu": "About 2 seconds; one logical CPU = 100%; accessibility observation switched to a different window before final sample",
+  "rows": [
+    {
+      "state": "起動直後",
+      "v010": {
+        "phase": "baseline-startup",
+        "private_bytes": 3862528,
+        "working_set": 12120064,
+        "private_working_set": 1650688,
+        "gdi_objects": 57,
+        "user_objects": 35,
+        "cpu_100ns": 1093750,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.316838
+      },
+      "v011": {
+        "phase": "current-startup",
+        "private_bytes": 1822720,
+        "working_set": 8740864,
+        "private_working_set": 1257472,
+        "gdi_objects": 10,
+        "user_objects": 7,
+        "cpu_100ns": 625000,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.6644389
+      }
+    },
+    {
+      "state": "管理画面表示中",
+      "v010": {
+        "phase": "baseline-manager",
+        "private_bytes": 6471680,
+        "working_set": 76046336,
+        "private_working_set": 3604480,
+        "gdi_objects": 60,
+        "user_objects": 46,
+        "cpu_100ns": 12656250,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2398304
+      },
+      "v011": {
+        "phase": "current-manager",
+        "private_bytes": 4771840,
+        "working_set": 75694080,
+        "private_working_set": 3624960,
+        "gdi_objects": 30,
+        "user_objects": 49,
+        "cpu_100ns": 14531250,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.3097587
+      }
+    },
+    {
+      "state": "管理画面を閉じた後",
+      "v010": {
+        "phase": "baseline-manager-closed",
+        "private_bytes": 6369280,
+        "working_set": 76156928,
+        "private_working_set": 3551232,
+        "gdi_objects": 60,
+        "user_objects": 46,
+        "cpu_100ns": 14218750,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2484999
+      },
+      "v011": {
+        "phase": "current-manager-closed",
+        "private_bytes": 4747264,
+        "working_set": 75907072,
+        "private_working_set": 3629056,
+        "gdi_objects": 22,
+        "user_objects": 18,
+        "cpu_100ns": 15000000,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.3037416
+      }
+    },
+    {
+      "state": "ランチャー表示中",
+      "v010": {
+        "phase": "baseline-launcher",
+        "private_bytes": 6369280,
+        "working_set": 76156928,
+        "private_working_set": 3551232,
+        "gdi_objects": 60,
+        "user_objects": 46,
+        "cpu_100ns": 14218750,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2825718
+      },
+      "v011": {
+        "phase": "current-launcher",
+        "private_bytes": 4747264,
+        "working_set": 75907072,
+        "private_working_set": 3629056,
+        "gdi_objects": 22,
+        "user_objects": 18,
+        "cpu_100ns": 15000000,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.3419282
+      }
+    },
+    {
+      "state": "30回表示後・非表示",
+      "v010": {
+        "phase": "baseline-after-30-cycles",
+        "private_bytes": 6369280,
+        "working_set": 76165120,
+        "private_working_set": 3551232,
+        "gdi_objects": 60,
+        "user_objects": 46,
+        "cpu_100ns": 14218750,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2582246
+      },
+      "v011": {
+        "phase": "current-after-30-cycles",
+        "private_bytes": 4714496,
+        "working_set": 75911168,
+        "private_working_set": 3612672,
+        "gdi_objects": 22,
+        "user_objects": 18,
+        "cpu_100ns": 15000000,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2713624
+      }
+    }
+  ],
+  "extended": [
+    {
+      "phase": "startup",
+      "private_bytes": 1826816,
+      "working_set": 8744960,
+      "private_working_set": null,
+      "gdi_objects": 10,
+      "user_objects": 7,
+      "cpu_100ns": 156250
+    },
+    {
+      "phase": "manager_visible",
+      "private_bytes": 4886528,
+      "working_set": 74928128,
+      "private_working_set": null,
+      "gdi_objects": 30,
+      "user_objects": 51,
+      "cpu_100ns": 2343750
+    },
+    {
+      "phase": "manager_closed",
+      "private_bytes": 4861952,
+      "working_set": 75026432,
+      "private_working_set": null,
+      "gdi_objects": 22,
+      "user_objects": 21,
+      "cpu_100ns": 2656250
+    },
+    {
+      "phase": "launcher_visible",
+      "private_bytes": 4866048,
+      "working_set": 75128832,
+      "private_working_set": null,
+      "gdi_objects": 22,
+      "user_objects": 21,
+      "cpu_100ns": 2656250
+    },
+    {
+      "phase": "before_500_cycles",
+      "private_bytes": 4866048,
+      "working_set": 75137024,
+      "private_working_set": null,
+      "gdi_objects": 22,
+      "user_objects": 21,
+      "cpu_100ns": 2656250
+    },
+    {
+      "phase": "after_500_cycles",
+      "private_bytes": 4870144,
+      "working_set": 75685888,
+      "private_working_set": null,
+      "gdi_objects": 22,
+      "user_objects": 21,
+      "cpu_100ns": 32656250
+    },
+    {
+      "phase": "after_20_manager_cycles",
+      "private_bytes": 4911104,
+      "working_set": 75886592,
+      "private_working_set": null,
+      "gdi_objects": 22,
+      "user_objects": 21,
+      "cpu_100ns": 49531250
+    },
+    {
+      "phase": "after_40_manager_cycles",
+      "private_bytes": 4947968,
+      "working_set": 75935744,
+      "private_working_set": null,
+      "gdi_objects": 22,
+      "user_objects": 21,
+      "cpu_100ns": 66562500
+    }
+  ]
+}
