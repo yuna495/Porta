@@ -1,0 +1,8 @@
+/target/
+*.pdb
+/.verification/
+/dist/
+.env
+.env.*
+*.env
+*.env.*
