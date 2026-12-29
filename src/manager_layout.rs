@@ -49,8 +49,9 @@ impl ManagerLayout {
             (w - 132, w - 80)
         };
         let mut controls = vec![
-            (107, Rect::new(w - 224, 14, 208, 32), true),
-            (151, Rect::new(w - 368, 14, 132, 32), true),
+            (107, Rect::new(w - 260, 14, 208, 32), true),
+            (157, Rect::new(w - 44, 14, 28, 32), true),
+            (151, Rect::new(w - 404, 14, 132, 32), true),
             (350, Rect::new(24, 48, w - 48, 18), true),
             (101, Rect::new(w - 280, 84, 116, 32), false),
             (108, Rect::new(w - 156, 84, 124, 32), false),

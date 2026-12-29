@@ -33,7 +33,7 @@ fn v013_manager_regression() {
         with_app(|a| {
             assert!(a.config.entries.is_empty());
             assert_eq!(SendMessageW(a.tooltip, TTM_GETTOOLCOUNT, 0, 0), 1);
-            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 7);
+            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 8);
             assert!(handle(a, 110).is_null());
             assert_eq!(IsWindowVisible(handle(a, 120)), 0);
             add_paths(a, vec![r"C:\Windows\System32\notepad.exe".into()]);

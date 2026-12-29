@@ -1,0 +1,378 @@
+{
+  "version": "0.1.6",
+  "environment": {
+    "working_set_trimmed": false,
+    "toolchain": "stable-x86_64-pc-windows-gnu",
+    "rust": "1.100.1",
+    "caveat": "UIA/Shell/heap cache loading differed. Do not interpret lower measured bytes as a general performance improvement.",
+    "manager_observation": "Separate observer window started after manager display; wait 2 seconds before sampling",
+    "cpu_units": "percent of one logical CPU",
+    "os": "Windows 10 x64 10.0.19045",
+    "dpi": 96,
+    "user_is_administrator": false,
+    "entries": 3,
+    "metric": "Private Working Set, non-shared resident pages via external QueryWorkingSet",
+    "memory_units": "bytes"
+  },
+  "binaries": {
+    "v016": {
+      "sha256": "061DEA7CA69985D1101D57FFEBC8F7534C8079D89D370F08A8B52DDF780F7196",
+      "size_bytes": 591872
+    },
+    "v015": {
+      "sha256": "CF01D63FA4FD53C97CE1E61202095FEAE26BB5CA431968B9394F123A8A65A70E"
+    }
+  },
+  "live_samples": {
+    "v016": [
+      {
+        "phase": "v016-startup",
+        "private_bytes": 1798144,
+        "working_set": 9277440,
+        "private_working_set": 1249280,
+        "gdi_objects": 10,
+        "user_objects": 7,
+        "cpu_100ns": 312500,
+        "manager_visible": false,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2695604
+      },
+      {
+        "phase": "v016-manager",
+        "private_bytes": 2867200,
+        "working_set": 15159296,
+        "private_working_set": 2134016,
+        "gdi_objects": 31,
+        "user_objects": 86,
+        "cpu_100ns": 1562500,
+        "manager_visible": true,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2380349
+      }
+    ],
+    "v015": [
+      {
+        "phase": "v015-startup",
+        "private_bytes": 1826816,
+        "working_set": 9277440,
+        "private_working_set": 1269760,
+        "gdi_objects": 10,
+        "user_objects": 7,
+        "cpu_100ns": 312500,
+        "manager_visible": false,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2513639
+      },
+      {
+        "phase": "v015-manager",
+        "private_bytes": 4935680,
+        "working_set": 75132928,
+        "private_working_set": 3534848,
+        "gdi_objects": 31,
+        "user_objects": 86,
+        "cpu_100ns": 2812500,
+        "manager_visible": true,
+        "launcher_visible": false,
+        "cpu_percent_one_core": 0.0,
+        "sample_seconds": 2.2348351
+      }
+    ]
+  },
+  "v016_process_tests": [
+    {
+      "phase": "v016-autostart-duplicate",
+      "private_bytes": 1798144,
+      "working_set": 9277440,
+      "private_working_set": 1249280,
+      "gdi_objects": 10,
+      "user_objects": 7,
+      "cpu_100ns": 312500,
+      "manager_visible": false,
+      "launcher_visible": false,
+      "cpu_percent_one_core": 0.0,
+      "sample_seconds": 2.2385284
+    },
+    {
+      "phase": "v016-repeated-duplicate",
+      "private_bytes": 2867200,
+      "working_set": 15159296,
+      "private_working_set": 2134016,
+      "gdi_objects": 31,
+      "user_objects": 86,
+      "cpu_100ns": 1562500,
+      "manager_visible": true,
+      "launcher_visible": false,
+      "cpu_percent_one_core": 0.0,
+      "sample_seconds": 2.2697691
+    },
+    {
+      "phase": "v016-abnormal-restart",
+      "private_bytes": 1810432,
+      "working_set": 9289728,
+      "private_working_set": 1253376,
+      "gdi_objects": 10,
+      "user_objects": 7,
+      "cpu_100ns": 312500,
+      "manager_visible": false,
+      "launcher_visible": false,
+      "cpu_percent_one_core": 0.0,
+      "sample_seconds": 2.2268377
+    }
+  ],
+  "stress_v015": [
+    {
+      "phase": "startup",
+      "private_bytes": 1822720,
+      "working_set": 9289728,
+      "private_working_set": null,
+      "gdi_objects": 10,
+      "user_objects": 7,
+      "cpu_100ns": 312500,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_visible",
+      "private_bytes": 3014656,
+      "working_set": 15130624,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 86,
+      "cpu_100ns": 1718750,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "before_200_preview_updates",
+      "private_bytes": 2879488,
+      "working_set": 15040512,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 86,
+      "cpu_100ns": 1718750,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_200_preview_updates",
+      "private_bytes": 2994176,
+      "working_set": 15147008,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 85,
+      "cpu_100ns": 56093750,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_closed",
+      "private_bytes": 2859008,
+      "working_set": 15052800,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 19,
+      "cpu_100ns": 56250000,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "launcher_visible",
+      "private_bytes": 2969600,
+      "working_set": 15147008,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 56250000,
+      "manager_visible": false,
+      "launcher_visible": true
+    },
+    {
+      "phase": "before_500_cycles",
+      "private_bytes": 2969600,
+      "working_set": 15147008,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 56250000,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_30_cycles",
+      "private_bytes": 2969600,
+      "working_set": 15147008,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 56718750,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_500_cycles",
+      "private_bytes": 2969600,
+      "working_set": 15147008,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 64843750,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_20_manager_cycles",
+      "private_bytes": 2875392,
+      "working_set": 15130624,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 19,
+      "cpu_100ns": 82812500,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_40_manager_cycles",
+      "private_bytes": 2990080,
+      "working_set": 15171584,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 19,
+      "cpu_100ns": 101093750,
+      "manager_visible": false,
+      "launcher_visible": false
+    }
+  ],
+  "stress_v016": [
+    {
+      "phase": "startup",
+      "private_bytes": 1818624,
+      "working_set": 9289728,
+      "private_working_set": null,
+      "gdi_objects": 10,
+      "user_objects": 7,
+      "cpu_100ns": 156250,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_visible",
+      "private_bytes": 3006464,
+      "working_set": 15200256,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 87,
+      "cpu_100ns": 1718750,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "before_200_preview_updates",
+      "private_bytes": 2822144,
+      "working_set": 15114240,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 87,
+      "cpu_100ns": 1875000,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_200_preview_updates",
+      "private_bytes": 2838528,
+      "working_set": 15134720,
+      "private_working_set": null,
+      "gdi_objects": 31,
+      "user_objects": 86,
+      "cpu_100ns": 55937500,
+      "manager_visible": true,
+      "launcher_visible": false
+    },
+    {
+      "phase": "manager_closed",
+      "private_bytes": 2793472,
+      "working_set": 15097856,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 19,
+      "cpu_100ns": 55937500,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "launcher_visible",
+      "private_bytes": 2793472,
+      "working_set": 15151104,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 55937500,
+      "manager_visible": false,
+      "launcher_visible": true
+    },
+    {
+      "phase": "before_500_cycles",
+      "private_bytes": 2793472,
+      "working_set": 15151104,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 55937500,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_30_cycles",
+      "private_bytes": 2793472,
+      "working_set": 15151104,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 56406250,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_500_cycles",
+      "private_bytes": 2793472,
+      "working_set": 15155200,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 20,
+      "cpu_100ns": 65781250,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_20_manager_cycles",
+      "private_bytes": 2838528,
+      "working_set": 15208448,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 19,
+      "cpu_100ns": 84843750,
+      "manager_visible": false,
+      "launcher_visible": false
+    },
+    {
+      "phase": "after_40_manager_cycles",
+      "private_bytes": 2846720,
+      "working_set": 15216640,
+      "private_working_set": null,
+      "gdi_objects": 25,
+      "user_objects": 19,
+      "cpu_100ns": 103125000,
+      "manager_visible": false,
+      "launcher_visible": false
+    }
+  ],
+  "private_working_set_unmeasured": [
+    "manager_closed",
+    "launcher_visible",
+    "after30_hidden"
+  ],
+  "real_explorer_restart_tested": false,
+  "real_sign_in_tested": false
+}

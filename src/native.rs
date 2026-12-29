@@ -25,7 +25,7 @@ use windows::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{Dwm::*, Gdi::*},
-    System::{LibraryLoader::*, Threading::*},
+    System::LibraryLoader::*,
     UI::{
         Controls::Dialogs::*, Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*,
         WindowsAndMessaging::*,
@@ -35,6 +35,8 @@ const TRAY: u32 = WM_APP + 1;
 const SHOW_MANAGER: u32 = WM_APP + 2;
 const CAPTURE: u32 = WM_APP + 3;
 const CANCEL_CAPTURE: u32 = WM_APP + 4;
+const TRAY_RETRY: usize = 3;
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const MOUSE_LEAVE: u32 = 0x02a3;
 // The unmanifested system Common Controls v5 rejects TOOLINFO's newer reserved tail.
 // Its V2 size also works with v6, and keeps native tooltips available on Windows 10.
@@ -94,6 +96,7 @@ struct App {
     selected: Option<usize>,
     writable: bool,
     taskbar: u32,
+    tray_attempts: u8,
     tip_text: Vec<u16>,
     dpi: u32,
     advanced: bool,
@@ -200,6 +203,128 @@ fn hotkey_name(mods: u32, key: u32) -> String {
     };
     parts.push(name);
     parts.join(" + ")
+}
+unsafe fn ensure_tray(hwnd: HWND) -> bool {
+    // MODIFY succeeds for an existing icon, so repeated restoration never adds duplicates.
+    if !tray(hwnd, NIM_MODIFY) && !tray(hwnd, NIM_ADD) {
+        return false;
+    }
+    let mut n: NOTIFYICONDATAW = zeroed();
+    n.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    n.hWnd = hwnd;
+    n.uID = 1;
+    n.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &n) != 0
+}
+unsafe fn restore_tray(a: &mut App, fresh: bool) -> bool {
+    restore_tray_with(a, fresh, ensure_tray)
+}
+unsafe fn restore_tray_with(a: &mut App, fresh: bool, register: unsafe fn(HWND) -> bool) -> bool {
+    KillTimer(a.manager, TRAY_RETRY);
+    if fresh {
+        a.tray_attempts = 0;
+    }
+    if a.tray_attempts >= 3 {
+        return false;
+    }
+    a.tray_attempts += 1;
+    if register(a.manager) {
+        a.tray_attempts = 0;
+        return true;
+    }
+    if a.tray_attempts < 3 {
+        SetTimer(a.manager, TRAY_RETRY, 1000, None);
+    }
+    status(a, tr(T::TrayFailed));
+    false
+}
+unsafe fn settings_menu(a: &mut App) {
+    end_capture(a);
+    let state = match crate::startup::state() {
+        Ok(s) => s,
+        Err(e) => {
+            message(a.manager, &format!("{}: {e}", tr(T::StartupFailed)));
+            return;
+        }
+    };
+    let menu = CreatePopupMenu();
+    if menu.is_null() {
+        return;
+    }
+    let blocked = state.blocked || state.unknown_approval;
+    let checked = state.current && !blocked;
+    AppendMenuW(
+        menu,
+        MF_STRING
+            | if checked { MF_CHECKED } else { 0 }
+            | if blocked && state.current {
+                MF_GRAYED
+            } else {
+                0
+            },
+        1,
+        wide(tr(T::LaunchAtSignIn)).as_ptr(),
+    );
+    if blocked || (state.registered && !state.current) {
+        let hint = if state.blocked {
+            T::StartupBlocked
+        } else if state.unknown_approval {
+            T::StartupUnknown
+        } else {
+            T::StartupOldPath
+        };
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(tr(hint)).as_ptr());
+    }
+    if state.registered && (!state.current || blocked) {
+        AppendMenuW(menu, MF_STRING, 2, wide(tr(T::StartupRemove)).as_ptr());
+    }
+    let mut rect: RECT = zeroed();
+    GetWindowRect(handle(a, 157), &mut rect);
+    SetForegroundWindow(a.manager);
+    let choice = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTALIGN,
+        rect.right,
+        rect.bottom,
+        0,
+        a.manager,
+        null(),
+    );
+    DestroyMenu(menu);
+    PostMessageW(a.manager, WM_NULL, 0, 0);
+    if choice == 0 {
+        return;
+    }
+    // Re-read after the menu: another application may have changed Run while it was open.
+    let result = crate::startup::state().and_then(|s| {
+        if choice == 2 {
+            crate::startup::set(false)
+        } else if s.current && (s.blocked || s.unknown_approval) {
+            Ok(s)
+        } else {
+            crate::startup::set(!s.current)
+        }
+    });
+    match result {
+        Ok(s) => status(
+            a,
+            tr(if !s.registered {
+                T::StartupDisabled
+            } else if s.blocked {
+                T::StartupBlocked
+            } else if s.unknown_approval {
+                T::StartupUnknown
+            } else if s.current {
+                T::StartupEnabled
+            } else {
+                T::StartupDisabled
+            }),
+        ),
+        Err(e) => {
+            status_error(a, T::StartupFailed, &e);
+            message(a.manager, &format!("{}: {e}", tr(T::StartupFailed)));
+        }
+    }
 }
 unsafe fn register_hotkey(a: &mut App, mods: u32, key: u32) -> bool {
     if a.hotkey_registered && (mods, key) == (a.config.hotkey_modifiers, a.config.hotkey_key) {
@@ -395,7 +520,7 @@ unsafe fn build_manager(a: &mut App) {
     ] {
         create_control(a, id, "BUTTON", tr(key), WS_TABSTOP | BS_OWNERDRAW as u32);
     }
-    for (id, title) in [(107, ""), (151, ""), (154, "‹"), (155, "›")] {
+    for (id, title) in [(107, ""), (151, ""), (157, "⚙"), (154, "‹"), (155, "›")] {
         create_control(a, id, "BUTTON", title, WS_TABSTOP | BS_OWNERDRAW as u32);
     }
     for (i, key) in [
@@ -670,6 +795,7 @@ unsafe fn localize(a: &mut App) {
         value
     });
     SetWindowTextW(handle(a, 350), wide(&message).as_ptr());
+    SetWindowTextW(handle(a, 157), wide("⚙").as_ptr());
     manager_tips(a);
     tray(a.manager, NIM_MODIFY);
     InvalidateRect(a.manager, null(), 0);
@@ -701,6 +827,7 @@ unsafe fn manager_tips(a: &mut App) {
     a.manager_tooltip = tip;
     SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, px(420, a.dpi) as isize);
     for (id, key) in [
+        (157, T::AppSettings),
         (151, T::LanguageHint),
         (107, T::HotkeyHint),
         (160, T::PreviewHelp),
@@ -1657,6 +1784,7 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
             );
             layout_manager(a);
         }
+        157 => settings_menu(a),
         107 => {
             if a.capturing {
                 end_capture(a);
@@ -2027,11 +2155,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 _ => (),
             }
         }
-        if msg == a.taskbar {
-            tray(a.manager, NIM_ADD);
+        if a.taskbar != 0 && msg == a.taskbar && hwnd == a.manager {
+            restore_tray(a, true);
             return Some(0);
         }
         match msg {
+            WM_TIMER if hwnd == a.manager && w == TRAY_RETRY => {
+                restore_tray(a, false);
+                Some(0)
+            }
             WM_CLOSE => {
                 if popup {
                     hide_popup(a)
@@ -2203,9 +2335,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 Some(0)
             }
             TRAY => {
-                match l as u32 {
-                    WM_LBUTTONUP => show_manager(a),
-                    WM_RBUTTONUP => {
+                match l as u32 & 0xffff {
+                    WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => show_manager(a),
+                    WM_RBUTTONUP | WM_CONTEXTMENU => {
                         SetForegroundWindow(hwnd);
                         let menu = CreatePopupMenu();
                         for (id, title) in [
@@ -2363,6 +2495,7 @@ unsafe fn create_app(
         hover: None,
         selected: None,
         writable,
+        tray_attempts: 0,
         taskbar: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
         tip_text: wide(""),
         dpi,
@@ -2394,6 +2527,7 @@ unsafe fn destroy_app(mut a: App) {
     hide_manager(&mut a);
     UnregisterHotKey(a.manager, 1);
     UnregisterHotKey(a.manager, 2);
+    KillTimer(a.manager, TRAY_RETRY);
     tray(a.manager, NIM_DELETE);
     VIEW.with(|v| *v.borrow_mut() = View::default());
     a.icons.clear();
@@ -2409,16 +2543,18 @@ pub fn run() {
             return;
         }
         let diagnostic = args.get(1).is_some_and(|s| s == "--diagnostics");
-        let mutex = CreateMutexW(null(), 0, wide("Local\\Porta.v0.1.Singleton").as_ptr());
-        if mutex.is_null() {
-            message(null_mut(), tr(T::SingletonFailed));
-            return;
-        }
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            let h = find_manager();
-            PostMessageW(h, SHOW_MANAGER, 0, 0);
-            SetForegroundWindow(h);
-            CloseHandle(mutex);
+        let instance = match crate::resident::Instance::acquire() {
+            Ok(i) => i,
+            Err(e) => {
+                message(null_mut(), &format!("{}: {e}", tr(T::SingletonFailed)));
+                return;
+            }
+        };
+        let autostart = args.iter().any(|a| a == "--autostart");
+        if !instance.primary {
+            if !autostart {
+                instance.notify(SHOW_MANAGER);
+            }
             return;
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2429,7 +2565,6 @@ pub fn run() {
         InitCommonControlsEx(&ic);
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
             message(null_mut(), tr(T::ComFailed));
-            CloseHandle(mutex);
             return;
         }
         let path = match config::location() {
@@ -2437,7 +2572,6 @@ pub fn run() {
             Err(e) => {
                 message(null_mut(), &e);
                 CoUninitialize();
-                CloseHandle(mutex);
                 return;
             }
         };
@@ -2459,11 +2593,15 @@ pub fn run() {
             Ok(mut a) => {
                 let (mods, key) = (a.config.hotkey_modifiers, a.config.hotkey_key);
                 if !register_hotkey(&mut a, mods, key) {
-                    show_manager(&mut a);
+                    if !autostart {
+                        show_manager(&mut a);
+                    }
                     status(&a, tr(T::HotkeyUnavailable));
                 }
-                if !tray(a.manager, NIM_ADD) {
-                    show_manager(&mut a);
+                if !restore_tray(&mut a, true) {
+                    if !autostart {
+                        show_manager(&mut a);
+                    }
                     status(&a, tr(T::TrayFailed));
                 }
                 if diagnostic {
@@ -2474,7 +2612,9 @@ pub fn run() {
                     diagnostics(&mut a, &output);
                     destroy_app(a);
                 } else {
+                    let host = a.manager;
                     APP.with(|s| *s.borrow_mut() = Some(a));
+                    instance.publish(host);
                     let mut msg: MSG = zeroed();
                     loop {
                         let result = GetMessageW(&mut msg, null_mut(), 0, 0);
@@ -2500,7 +2640,6 @@ pub fn run() {
             }
         }
         CoUninitialize();
-        CloseHandle(mutex);
     }
 }
 unsafe fn pump() {
@@ -2846,26 +2985,15 @@ mod integration {
         }
     }
 }
-unsafe fn find_manager() -> HWND {
-    let class = wide("PortaNative");
-    let mut after = null_mut();
-    loop {
-        let h = FindWindowExW(null_mut(), after, class.as_ptr(), null());
-        if h.is_null() {
-            return h;
-        }
-        if GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize == 0 {
-            return h;
-        }
-        after = h;
-    }
-}
 #[cfg(test)]
 #[path = "native_v013_tests.rs"]
 mod v013_tests;
 #[cfg(test)]
 #[path = "native_v015_tests.rs"]
 mod v015_tests;
+#[cfg(test)]
+#[path = "native_v016_tests.rs"]
+mod v016_tests;
 unsafe fn change_language(a: &mut App, language: Language) {
     cancel_drag(a, false);
     end_capture(a);

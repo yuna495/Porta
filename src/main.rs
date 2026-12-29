@@ -16,7 +16,11 @@ mod metrics;
 mod native;
 mod reorder;
 #[cfg(windows)]
+mod resident;
+#[cfg(windows)]
 mod scene;
+#[cfg(windows)]
+mod startup;
 fn main() {
     #[cfg(windows)]
     native::run();

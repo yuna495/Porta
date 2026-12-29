@@ -56,6 +56,15 @@ macro_rules! catalog{($($key:ident=>($ja:literal,$en:literal)),*$(,)?)=>{
     impl Text{pub const ALL:&'static[Self]=&[$(Self::$key),*];fn pair(self)->(&'static str,&'static str){match self{$(Self::$key=>($ja,$en)),*}}}
 }}
 catalog! {
+    AppSettings=>("アプリ設定","App settings"),
+    LaunchAtSignIn=>("Windowsログイン時に起動","Launch at Windows sign-in"),
+    StartupOldPath=>("別のパスの登録があります。クリックで現在のEXEへ更新します。","A different command is registered. Click to use this executable."),
+    StartupBlocked=>("Windows側で無効です。Windowsのスタートアップ設定で変更してください。","Disabled by Windows. Change this in Windows Startup settings."),
+    StartupUnknown=>("Windows側の許可状態を確認できません。スタートアップ設定を確認してください。","Windows approval is unknown. Check Windows Startup settings."),
+    StartupRemove=>("Portaの自動起動登録を削除","Remove Porta startup registration"),
+    StartupFailed=>("自動起動設定を変更・確認できません","Could not change or read startup settings"),
+    StartupEnabled=>("自動起動を登録しました。","Startup registration enabled."),
+    StartupDisabled=>("自動起動登録を削除しました。","Startup registration removed."),
     ManagerTitle=>("Porta — 管理","Porta — Manage"),
     TrayTip=>("Porta — クリックで管理","Porta — click to manage"),
     Idle=>("変更は「保存」または「適用」で反映します。","Save app edits; Apply appearance changes."),
