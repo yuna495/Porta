@@ -44,7 +44,7 @@ impl Grid {
         work_height: i32,
     ) -> Self {
         let cell = px(s.cell_size as i32, dpi).max(1);
-        let pad = px(8, dpi);
+        let pad = px(s.padding as i32, dpi);
         let maxcols = ((work_width - 2 * pad) / cell).max(1) as usize;
         let columns = count.max(1).min(s.max_columns as usize).min(maxcols);
         let rows = count
@@ -149,6 +149,32 @@ impl PreviewTransform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zero_and_max_padding_hits_and_insertions_all_pages() {
+        for dpi in [96, 120, 144] {
+            for padding in [0, 32] {
+                let settings = LauncherSettings {
+                    padding,
+                    ..Default::default()
+                };
+                let g = Grid::new(&settings, 45, dpi, 320, 240);
+                assert_eq!(g.pad, px(padding as i32, dpi));
+                assert!(g.width <= 320 && g.height <= 240);
+                for index in 0..45 {
+                    let local = index % g.capacity();
+                    let x = g.pad + (local % g.columns) as i32 * g.cell + g.cell / 2;
+                    let y = g.pad + (local / g.columns) as i32 * g.cell + g.cell / 2;
+                    assert_eq!(g.hit(x, y, index / g.capacity(), 45), Some(index));
+                    assert!(g.insertion(x, y, index / g.capacity(), 45).is_some());
+                }
+                if padding == 0 {
+                    assert_eq!(g.hit(0, 0, 0, 45), Some(0));
+                } else {
+                    assert_eq!(g.hit(0, 0, 0, 45), None);
+                }
+            }
+        }
+    }
     #[test]
     fn dpi_100_125_150() {
         for (dpi, icon, cell, pad) in [(96, 32, 48, 8), (120, 40, 60, 10), (144, 48, 72, 12)] {

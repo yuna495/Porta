@@ -1,10 +1,10 @@
 //! Native regression coverage using an isolated configuration, never user registrations.
 use super::*;
 
-unsafe fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> R {
+pub(super) unsafe fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> R {
     APP.with(|s| f(s.borrow_mut().as_mut().unwrap()))
 }
-unsafe fn preview_point(a: &App, local: usize, after: bool) -> (i32, i32) {
+pub(super) unsafe fn preview_point(a: &App, local: usize, after: bool) -> (i32, i32) {
     let g = a.draft_grid;
     preview_transform(a).screen(
         g.pad + (local % g.columns) as i32 * g.cell + if after { g.cell - 2 } else { g.cell / 2 },
@@ -33,7 +33,7 @@ fn v013_manager_regression() {
         with_app(|a| {
             assert!(a.config.entries.is_empty());
             assert_eq!(SendMessageW(a.tooltip, TTM_GETTOOLCOUNT, 0, 0), 1);
-            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 6);
+            assert_eq!(SendMessageW(a.manager_tooltip, TTM_GETTOOLCOUNT, 0, 0), 7);
             assert!(handle(a, 110).is_null());
             assert_eq!(IsWindowVisible(handle(a, 120)), 0);
             add_paths(a, vec![r"C:\Windows\System32\notepad.exe".into()]);
@@ -139,22 +139,10 @@ fn v013_manager_regression() {
                 (a.grid.width, a.grid.height),
                 (a.draft_grid.width, a.draft_grid.height)
             );
-            let live = crate::scene::render(
-                a.grid,
-                &a.icons,
-                0,
-                Some(2),
-                a.config.launcher.opacity,
-                a.dpi,
-            );
-            let preview = crate::scene::render(
-                a.draft_grid,
-                &a.draft_icons,
-                0,
-                Some(2),
-                a.draft.opacity,
-                a.dpi,
-            );
+            let live =
+                crate::scene::render(a.grid, &a.icons, 0, Some(2), &a.config.launcher, a.dpi);
+            let preview =
+                crate::scene::render(a.draft_grid, &a.draft_icons, 0, Some(2), &a.draft, a.dpi);
             assert_eq!(live.bytes, preview.bytes);
             assert!(Rc::ptr_eq(
                 a.icons[0].as_ref().unwrap(),

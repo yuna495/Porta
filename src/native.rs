@@ -1,5 +1,5 @@
 use crate::{
-    config::{self, Config, Entry, LauncherSettings},
+    config::{self, Config, Entry, LauncherSettings, Rgb},
     graphics::{self as g, wide, Bitmap, Frame, Theme},
     i18n::{self, tr, Language, Text as T},
     icons,
@@ -58,13 +58,14 @@ struct View {
     hover: Option<usize>,
     dpi: u32,
     advanced: bool,
+    appearance_open: bool,
     status: String,
     status_key: Option<T>,
     status_detail: Option<String>,
     language: Language,
     draft_grid: Grid,
     draft_icons: Vec<Option<Rc<Bitmap>>>,
-    draft_opacity: u32,
+    draft_style: LauncherSettings,
     preview_page: usize,
     preview_hover: Option<usize>,
     drag_from: Option<usize>,
@@ -73,7 +74,7 @@ struct View {
     preview_zoom: i32,
     capturing: bool,
     input_frames: Vec<RECT>,
-    opacity: u32,
+    popup_style: LauncherSettings,
     popup_dpi: u32,
     scroll: i32,
 }
@@ -96,6 +97,7 @@ struct App {
     tip_text: Vec<u16>,
     dpi: u32,
     advanced: bool,
+    appearance_open: bool,
     hotkey_id: i32,
     hotkey_registered: bool,
     capturing: bool,
@@ -387,6 +389,9 @@ unsafe fn build_manager(a: &mut App) {
         (104, T::Delete),
         (109, T::DetailsClosed),
         (150, T::Apply),
+        (190, T::AppearanceClosed),
+        (191, T::ResetAppearance),
+        (192, T::BorderOff),
     ] {
         create_control(a, id, "BUTTON", tr(key), WS_TABSTOP | BS_OWNERDRAW as u32);
     }
@@ -435,14 +440,71 @@ unsafe fn build_manager(a: &mut App) {
         );
     }
     create_control(a, 350, "STATIC", "", 0x4000 /* SS_ENDELLIPSIS */);
-    create_control(a, 351, "STATIC", "", 2 | 0x0100 /* SS_RIGHT | SS_NOTIFY */);
-    create_control(a, 352, "STATIC", "", 2 | 0x0100 /* SS_RIGHT | SS_NOTIFY */);
+    create_control(
+        a,
+        351,
+        "STATIC",
+        "",
+        2 | 0x0100, /* SS_RIGHT | SS_NOTIFY */
+    );
+    create_control(
+        a,
+        352,
+        "STATIC",
+        "",
+        2 | 0x0100, /* SS_RIGHT | SS_NOTIFY */
+    );
     let small = VIEW.with(|v| v.borrow().theme.as_ref().unwrap().small);
     SendMessageW(handle(a, 350), WM_SETFONT, small as usize, 0);
     SendMessageW(handle(a, 351), WM_SETFONT, small as usize, 0);
     SendMessageW(handle(a, 352), WM_SETFONT, small as usize, 0);
     create_control(a, 160, "PortaPreview", "", WS_TABSTOP);
     DragAcceptFiles(handle(a, 160), 1);
+    for (i, key) in [
+        T::BackgroundColor,
+        T::HoverColor,
+        T::BorderColor,
+        T::CornerRadius,
+        T::Padding,
+        T::HoverRadius,
+    ]
+    .iter()
+    .enumerate()
+    {
+        create_control(a, 320 + i, "STATIC", tr(*key), 0);
+        let id = if i < 3 { 196 + i } else { 210 + i - 3 };
+        create_control(
+            a,
+            id,
+            "EDIT",
+            "",
+            WS_TABSTOP | ES_AUTOHSCROLL as u32 | if i >= 3 { ES_NUMBER as u32 } else { 0 },
+        );
+        SendMessageW(
+            handle(a, id),
+            EM_SETLIMITTEXT,
+            if i < 3 { 16 } else { 3 },
+            0,
+        );
+    }
+    for i in 0..3 {
+        create_control(
+            a,
+            193 + i,
+            "BUTTON",
+            tr([T::BackgroundColor, T::HoverColor, T::BorderColor][i]),
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+        );
+    }
+    for i in 0..6 {
+        create_control(
+            a,
+            220 + i,
+            "BUTTON",
+            if i % 2 == 0 { "−" } else { "+" },
+            WS_TABSTOP | BS_OWNERDRAW as u32,
+        );
+    }
     write_settings(a);
     localize(a);
     layout_manager(a);
@@ -450,6 +512,24 @@ unsafe fn build_manager(a: &mut App) {
     status(a, tr(T::Idle));
 }
 unsafe fn write_settings(a: &App) {
+    write_basic_settings(a);
+    for (id, color) in [
+        (196, a.draft.background_color),
+        (197, a.draft.hover_color),
+        (198, a.draft.border_color),
+    ] {
+        SetWindowTextW(handle(a, id), wide(&color.hex()).as_ptr());
+    }
+    for (id, value) in [
+        (210, a.draft.corner_radius),
+        (211, a.draft.padding),
+        (212, a.draft.hover_radius),
+    ] {
+        SetWindowTextW(handle(a, id), wide(&value.to_string()).as_ptr());
+    }
+    sync_appearance_controls(a);
+}
+unsafe fn write_basic_settings(a: &App) {
     for (id, value) in [
         (140, a.draft.icon_size),
         (141, a.draft.max_columns),
@@ -457,6 +537,66 @@ unsafe fn write_settings(a: &App) {
         (143, a.draft.opacity),
     ] {
         SetWindowTextW(handle(a, id), wide(&value.to_string()).as_ptr());
+    }
+}
+fn appearance_controls() -> &'static [usize] {
+    &[
+        191, 192, 193, 194, 195, 196, 197, 198, 210, 211, 212, 220, 221, 222, 223, 224, 225, 320,
+        321, 322, 323, 324, 325,
+    ]
+}
+unsafe fn sync_appearance_controls(a: &App) {
+    SetWindowTextW(
+        handle(a, 190),
+        wide(tr(if a.appearance_open {
+            T::AppearanceOpen
+        } else {
+            T::AppearanceClosed
+        }))
+        .as_ptr(),
+    );
+    SetWindowTextW(
+        handle(a, 192),
+        wide(tr(if a.draft.border_enabled {
+            T::BorderOn
+        } else {
+            T::BorderOff
+        }))
+        .as_ptr(),
+    );
+    for id in [195, 198] {
+        EnableWindow(handle(a, id), a.draft.border_enabled as i32);
+        InvalidateRect(handle(a, id), null(), 0);
+    }
+}
+unsafe fn colors_valid(a: &App) -> bool {
+    [196, 197]
+        .into_iter()
+        .chain(a.draft.border_enabled.then_some(198))
+        .all(|id| Rgb::parse_hex(&text(handle(a, id))).is_some())
+}
+unsafe fn choose_color(a: &mut App, id: usize) {
+    end_capture(a);
+    a.preview_hover = None;
+    update_preview_tip(a);
+    let color = match id {
+        193 => a.draft.background_color,
+        194 => a.draft.hover_color,
+        _ => a.draft.border_color,
+    };
+    let mut custom = [0xffffffu32; 16];
+    let mut dialog: CHOOSECOLORW = zeroed();
+    dialog.lStructSize = size_of::<CHOOSECOLORW>() as u32;
+    dialog.hwndOwner = a.manager;
+    dialog.rgbResult = g::rgb(color.0);
+    dialog.lpCustColors = custom.as_mut_ptr();
+    dialog.Flags = CC_RGBINIT | CC_FULLOPEN;
+    if ChooseColorW(&mut dialog) != 0 {
+        let value = Rgb(g::rgb(dialog.rgbResult));
+        SetWindowTextW(handle(a, id + 3), wide(&value.hex()).as_ptr());
+        edit_settings(a);
+    } else if CommDlgExtendedError() != 0 {
+        status(a, tr(T::ColorDialogFailed));
     }
 }
 unsafe fn localize(a: &mut App) {
@@ -479,6 +619,16 @@ unsafe fn localize(a: &mut App) {
         (311, T::Columns),
         (312, T::CellSize),
         (313, T::Opacity),
+        (193, T::BackgroundColor),
+        (194, T::HoverColor),
+        (195, T::BorderColor),
+        (191, T::ResetAppearance),
+        (320, T::BackgroundColor),
+        (321, T::HoverColor),
+        (322, T::BorderColor),
+        (323, T::CornerRadius),
+        (324, T::Padding),
+        (325, T::HoverRadius),
     ] {
         SetWindowTextW(handle(a, id), wide(tr(key)).as_ptr());
     }
@@ -491,6 +641,7 @@ unsafe fn localize(a: &mut App) {
         }))
         .as_ptr(),
     );
+    sync_appearance_controls(a);
     let language_name = a
         .config
         .language
@@ -602,6 +753,7 @@ unsafe fn layout_manager(a: &mut App) {
         a.advanced,
         a.selected.is_some(),
         multi_page,
+        a.appearance_open,
     );
     a.scroll = a.scroll.clamp(0, (layout.content_height - actual_h).max(0));
     let si = SCROLLINFO {
@@ -622,11 +774,13 @@ unsafe fn layout_manager(a: &mut App) {
         a.advanced,
         a.selected.is_some(),
         multi_page,
+        a.appearance_open,
     );
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         v.dpi = a.dpi;
         v.advanced = a.advanced;
+        v.appearance_open = a.appearance_open;
         v.scroll = a.scroll;
         v.input_frames = layout
             .frames
@@ -647,7 +801,12 @@ unsafe fn layout_manager(a: &mut App) {
         let detail =
             (120..126).contains(&id) || (300..306).contains(&id) || [103, 104, 109].contains(&id);
         let pager = ![154, 155].contains(&id) || multi_page;
-        let visible = advanced && pager && (!detail || a.selected.is_some()) && (fixed || y >= 72);
+        let appearance = !appearance_controls().contains(&id) || a.appearance_open;
+        let visible = appearance
+            && advanced
+            && pager
+            && (!detail || a.selected.is_some())
+            && (fixed || y >= 72);
         SetWindowPos(
             handle(a, id),
             null_mut(),
@@ -763,6 +922,7 @@ unsafe fn update_preview(a: &mut App) {
     if a.controls.is_empty() {
         return;
     }
+    let was_multi = preview_pages(a) > 1;
     ensure_sources(a);
     let size = px(a.draft.icon_size as i32, a.dpi);
     if a.draft_icon_size != size || a.draft_icons.len() != a.config.entries.len() {
@@ -780,11 +940,17 @@ unsafe fn update_preview(a: &mut App) {
         let mut v = v.borrow_mut();
         v.draft_grid = a.draft_grid;
         v.draft_icons = a.draft_icons.clone();
-        v.draft_opacity = a.draft.opacity;
+        v.draft_style = a.draft.clone();
         v.preview_page = a.preview_page;
         v.preview_hover = a.preview_hover;
     });
     update_preview_caption(a);
+    if was_multi != (preview_pages(a) > 1) {
+        layout_manager(a);
+    }
+    for id in 193..196 {
+        InvalidateRect(handle(a, id), null(), 0);
+    }
     InvalidateRect(handle(a, 160), null(), 0);
 }
 unsafe fn read_settings(a: &App) -> Option<LauncherSettings> {
@@ -792,12 +958,25 @@ unsafe fn read_settings(a: &App) -> Option<LauncherSettings> {
         .map(|i| text(handle(a, i)).parse().ok())
         .collect();
     let v = v?;
-    let settings = LauncherSettings {
+    let mut settings = LauncherSettings {
         icon_size: v[0],
         max_columns: v[1],
         cell_size: v[2],
         opacity: v[3],
+        ..a.draft.clone()
     };
+    for (id, slot) in [
+        (196, &mut settings.background_color),
+        (197, &mut settings.hover_color),
+        (198, &mut settings.border_color),
+    ] {
+        if let Some(c) = Rgb::parse_hex(&text(handle(a, id))) {
+            *slot = c;
+        }
+    }
+    settings.corner_radius = text(handle(a, 210)).parse().ok()?;
+    settings.padding = text(handle(a, 211)).parse().ok()?;
+    settings.hover_radius = text(handle(a, 212)).parse().ok()?;
     settings.valid().then_some(settings)
 }
 unsafe fn edit_settings(a: &mut App) {
@@ -806,7 +985,14 @@ unsafe fn edit_settings(a: &mut App) {
         a.preview_hover = None;
         update_preview_tip(a);
         update_preview(a);
-        status(a, tr(T::DraftHint));
+        status(
+            a,
+            tr(if colors_valid(a) {
+                T::DraftHint
+            } else {
+                T::InvalidHex
+            }),
+        );
     }
 }
 unsafe fn refresh(a: &mut App) {
@@ -946,7 +1132,7 @@ unsafe fn toggle(a: &mut App) {
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         v.grid = a.grid;
-        v.opacity = a.config.launcher.opacity;
+        v.popup_style = a.config.launcher.clone();
         v.popup_dpi = dpi;
         v.page = 0;
         v.hover = None;
@@ -1020,13 +1206,19 @@ unsafe fn draw_manager(hwnd: HWND) {
             let s = |n| px(n, dpi);
             let w = r.right * 96 / dpi as i32;
             let h = r.bottom * 96 / dpi as i32;
-            let multi_page = v.names.len().max(1).div_ceil(v.draft_grid.capacity().max(1)) > 1;
+            let multi_page = v
+                .names
+                .len()
+                .max(1)
+                .div_ceil(v.draft_grid.capacity().max(1))
+                > 1;
             let m = crate::manager_layout::ManagerLayout::new(
                 w,
                 h,
                 v.advanced,
                 v.selected.is_some(),
                 multi_page,
+                v.appearance_open,
             );
             let label = |key| v.language.text(key);
             g::fill(dc, r, g::BG);
@@ -1162,7 +1354,7 @@ unsafe fn draw_preview(hwnd: HWND) {
                 &v.draft_icons,
                 v.preview_page,
                 hover,
-                v.draft_opacity,
+                &v.draft_style,
                 v.dpi,
             );
             let image = pixels.fit(transform.width.max(transform.height) as usize);
@@ -1256,7 +1448,7 @@ unsafe fn draw_popup(hwnd: HWND) {
                 &v.popup_icons,
                 v.page,
                 v.hover,
-                v.opacity,
+                &v.popup_style,
                 v.popup_dpi,
             )
         })
@@ -1310,6 +1502,25 @@ unsafe fn draw_item(item: &DRAWITEMSTRUCT) {
         let disabled = item.itemState & ODS_DISABLED != 0;
         let pressed = item.itemState & ODS_SELECTED != 0;
         let hovered = !GetPropW(item.hwndItem, wide("PortaHover").as_ptr()).is_null();
+        if (193..=195).contains(&item.CtlID) {
+            let color = match item.CtlID {
+                193 => v.draft_style.background_color,
+                194 => v.draft_style.hover_color,
+                _ => v.draft_style.border_color,
+            };
+            g::rounded(
+                dc,
+                r,
+                if disabled { g::SELECT } else { g::rgb(color.0) },
+                if item.itemState & ODS_FOCUS != 0 {
+                    g::ACCENT
+                } else {
+                    g::BORDER
+                },
+                s(5),
+            );
+            return;
+        }
         let primary = item.CtlID == 103 || item.CtlID == 150;
         let color = if pressed {
             g::BORDER
@@ -1491,14 +1702,61 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
             SetFocus(handle(a, 107));
             status(a, tr(T::CaptureGuide));
         }
-        140..=143 if notification == EN_CHANGE as usize => edit_settings(a),
+        140..=143 | 196..=198 | 210..=212 if notification == EN_CHANGE as usize => edit_settings(a),
+        190 => {
+            a.appearance_open = !a.appearance_open;
+            sync_appearance_controls(a);
+            layout_manager(a);
+        }
+        191 => {
+            a.draft = LauncherSettings::default();
+            write_settings(a);
+            update_preview(a);
+            layout_manager(a);
+            status(a, tr(T::DraftHint));
+        }
+        192 => {
+            a.draft.border_enabled = !a.draft.border_enabled;
+            sync_appearance_controls(a);
+            edit_settings(a);
+            update_preview(a);
+        }
+        193..=195 => choose_color(a, id),
+        220..=225 => {
+            let index = (id - 220) / 2;
+            let control = 210 + index;
+            let last = [a.draft.corner_radius, a.draft.padding, a.draft.hover_radius][index];
+            let value = text(handle(a, control)).parse::<u32>().unwrap_or(last);
+            let value = if id % 2 == 0 {
+                value.saturating_sub(1)
+            } else {
+                value.saturating_add(1)
+            }
+            .min(if index == 2 { 24 } else { 32 });
+            SetWindowTextW(handle(a, control), wide(&value.to_string()).as_ptr());
+            edit_settings(a);
+        }
         150 => {
             if !a.writable {
                 persist(a);
                 return;
             }
+            if !colors_valid(a) {
+                status(a, tr(T::InvalidHex));
+                return;
+            }
             let Some(settings) = read_settings(a) else {
-                status(a, tr(T::InvalidSettings));
+                let extra_valid = [(210, 32), (211, 32), (212, 24)]
+                    .iter()
+                    .all(|(id, max)| text(handle(a, *id)).parse::<u32>().is_ok_and(|v| v <= *max));
+                status(
+                    a,
+                    tr(if extra_valid {
+                        T::InvalidSettings
+                    } else {
+                        T::InvalidAppearance
+                    }),
+                );
                 return;
             };
             a.draft = settings.clone();
@@ -1572,9 +1830,10 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
                 max_columns: values[1],
                 cell_size: values[2],
                 opacity: values[3],
+                ..a.draft.clone()
             };
             a.draft.normalize();
-            write_settings(a);
+            write_basic_settings(a);
             update_preview(a);
             status(a, tr(T::DraftHint));
         }
@@ -1622,6 +1881,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
             let dc = w as HDC;
+            let is_input = msg == WM_CTLCOLOREDIT || GetDlgCtrlID(l as HWND) == 198;
             SetTextColor(
                 dc,
                 if msg == WM_CTLCOLORSTATIC {
@@ -1631,7 +1891,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 },
             );
             let is_status = msg == WM_CTLCOLORSTATIC && GetDlgCtrlID(l as HWND) == 350;
-            let color = if msg == WM_CTLCOLOREDIT {
+            let color = if is_input {
                 g::INPUT
             } else if is_status {
                 g::BG
@@ -1641,7 +1901,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             SetBkColor(dc, color);
             let brush = VIEW.with(|v| {
                 v.borrow().theme.as_ref().map(|t| {
-                    if msg == WM_CTLCOLOREDIT {
+                    if is_input {
                         t.input
                     } else if is_status {
                         t.bg
@@ -2107,6 +2367,7 @@ unsafe fn create_app(
         tip_text: wide(""),
         dpi,
         advanced: false,
+        appearance_open: false,
         hotkey_id: 1,
         hotkey_registered: false,
         capturing: false,
@@ -2209,7 +2470,7 @@ pub fn run() {
                     let output = args
                         .get(2)
                         .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from(".verification/v013/diagnostics.json"));
+                        .unwrap_or_else(|| PathBuf::from(".verification/v015/diagnostics.json"));
                     diagnostics(&mut a, &output);
                     destroy_app(a);
                 } else {
@@ -2264,6 +2525,20 @@ unsafe fn diagnostics(a: &mut App, output: &std::path::Path) {
         a.draft.icon_size = if i % 2 == 0 { 24 } else { 40 };
         a.draft.cell_size = a.draft.icon_size + 16;
         a.draft.opacity = if i % 2 == 0 { 40 } else { 96 };
+        a.draft.background_color = if i % 2 == 0 {
+            Rgb(0x203040)
+        } else {
+            Rgb(0x402030)
+        };
+        a.draft.hover_color = if i % 2 == 0 {
+            Rgb(0x80B0E0)
+        } else {
+            Rgb(0xB080E0)
+        };
+        a.draft.corner_radius = if i % 2 == 0 { 0 } else { 32 };
+        a.draft.padding = if i % 2 == 0 { 0 } else { 32 };
+        a.draft.hover_radius = if i % 2 == 0 { 0 } else { 24 };
+        a.draft.border_enabled = i % 2 != 0;
         a.draft_icon_size = 0;
         update_preview(a);
         if !a.config.entries.is_empty() {
@@ -2588,6 +2863,9 @@ unsafe fn find_manager() -> HWND {
 #[cfg(test)]
 #[path = "native_v013_tests.rs"]
 mod v013_tests;
+#[cfg(test)]
+#[path = "native_v015_tests.rs"]
+mod v015_tests;
 unsafe fn change_language(a: &mut App, language: Language) {
     cancel_drag(a, false);
     end_capture(a);
@@ -2804,6 +3082,7 @@ unsafe fn focus_details(a: &mut App) {
         a.advanced,
         true,
         preview_pages(a) > 1,
+        a.appearance_open,
     );
     a.scroll = (m.editor.y - 80).max(0);
     layout_manager(a);

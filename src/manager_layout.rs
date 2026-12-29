@@ -21,18 +21,25 @@ pub struct ManagerLayout {
     pub frames: Vec<Rect>,
 }
 impl ManagerLayout {
-    pub fn new(w: i32, h: i32, advanced: bool, selected: bool, multi_page: bool) -> Self {
+    pub fn new(
+        w: i32,
+        h: i32,
+        advanced: bool,
+        selected: bool,
+        multi_page: bool,
+        appearance_open: bool,
+    ) -> Self {
         let inner = w - 64;
         let half = (inner - 12) / 2;
         let canvas = Rect::new(
             32,
             132,
             inner,
-            (h - if selected { 434 } else { 344 }).clamp(184, 360),
+            (h - if selected { 470 } else { 380 }).clamp(184, 360),
         );
         let bottom = canvas.y + canvas.h;
         let settings = bottom + 56;
-        let launcher_bottom = settings + 44;
+        let launcher_bottom = settings + if appearance_open { 252 } else { 80 };
         let e = launcher_bottom + 12;
         let action = e + if advanced { 292 } else { 132 };
         let editor_bottom = if selected { action + 42 } else { e + 84 };
@@ -100,6 +107,37 @@ impl ManagerLayout {
             ));
             frames.push(Rect::new(x + 26, settings, group - 56, 30));
         }
+        controls.push((190, Rect::new(32, settings + 40, 240, 28), false));
+        let col = (inner - 24) / 3;
+        for i in 0..3 {
+            let x = 32 + i * (col + 12);
+            let id = i as usize;
+            controls.push((320 + id, Rect::new(x, settings + 80, col, 18), false));
+            controls.push((193 + id, Rect::new(x, settings + 102, 28, 30), false));
+            controls.push((
+                196 + id,
+                Rect::new(x + 42, settings + 109, col - 58, 20),
+                false,
+            ));
+            controls.push((323 + id, Rect::new(x, settings + 144, col, 18), false));
+            controls.push((
+                210 + id,
+                Rect::new(x + 32, settings + 173, col - 64, 20),
+                false,
+            ));
+            controls.push((220 + 2 * id, Rect::new(x, settings + 166, 22, 30), false));
+            controls.push((
+                221 + 2 * id,
+                Rect::new(x + col - 26, settings + 166, 22, 30),
+                false,
+            ));
+            if appearance_open {
+                frames.push(Rect::new(x + 34, settings + 102, col - 34, 30));
+                frames.push(Rect::new(x + 26, settings + 166, col - 56, 30));
+            }
+        }
+        controls.push((192, Rect::new(32, settings + 208, 160, 30), false));
+        controls.push((191, Rect::new(w - 300, settings + 208, 268, 30), false));
         Self {
             editor: Rect::new(16, e, w - 32, editor_bottom - e),
             launcher: Rect::new(16, 72, w - 32, launcher_bottom - 72),
@@ -115,12 +153,31 @@ impl ManagerLayout {
 mod tests {
     use super::*;
     #[test]
+    fn appearance_expansion_is_independent_and_has_no_hidden_space() {
+        for w in [567, 624, 1000] {
+            for selected in [false, true] {
+                for advanced in [false, true] {
+                    let closed = ManagerLayout::new(w, 761, advanced, selected, true, false);
+                    let open = ManagerLayout::new(w, 761, advanced, selected, true, true);
+                    assert_eq!(open.editor.y - closed.editor.y, 172);
+                    assert_eq!(open.content_height - closed.content_height, 172);
+                    assert_eq!(open.canvas.h, closed.canvas.h);
+                    for (_, r, _) in &open.controls {
+                        assert!(r.w > 0 && r.x >= 0 && r.x + r.w <= w);
+                    }
+                    let rect = |id| open.controls.iter().find(|c| c.0 == id).unwrap().1;
+                    assert!(rect(192).x + rect(192).w < rect(191).x);
+                }
+            }
+        }
+    }
+    #[test]
     fn compact_vertical_layout() {
         for w in [567, 584, 624, 684, 1000] {
             for h in [481, 761, 961] {
                 for advanced in [false, true] {
                     for multi_page in [false, true] {
-                        let m = ManagerLayout::new(w, h, advanced, true, multi_page);
+                        let m = ManagerLayout::new(w, h, advanced, true, multi_page, false);
                         assert!(m.launcher.y + m.launcher.h < m.editor.y);
                         assert!((184..=360).contains(&m.canvas.h));
                         for (_, r, _) in &m.controls {
@@ -137,14 +194,17 @@ mod tests {
     }
     #[test]
     fn empty_details_are_compact() {
-        let m = ManagerLayout::new(624, 761, false, false, false);
+        let m = ManagerLayout::new(624, 761, false, false, false, false);
         assert_eq!(m.editor.h, 84);
-        assert!(!m.controls.iter().any(|c| [102, 105, 106, 110, 156].contains(&c.0)));
+        assert!(!m
+            .controls
+            .iter()
+            .any(|c| [102, 105, 106, 110, 156].contains(&c.0)));
     }
     #[test]
     fn collapsed_details_shorter_than_expanded() {
-        let closed = ManagerLayout::new(624, 761, false, true, false);
-        let open = ManagerLayout::new(624, 761, true, true, false);
+        let closed = ManagerLayout::new(624, 761, false, true, false, false);
+        let open = ManagerLayout::new(624, 761, true, true, false, false);
         assert!(closed.editor.h < open.editor.h);
         assert!(closed.content_height < open.content_height);
     }
