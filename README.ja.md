@@ -22,7 +22,7 @@
 
 ## ダウンロード
 
-配布先は[GitHub Releases](https://github.com/yuna495/Porta/releases)を予定しています。この作業ツリーではv0.2.0を準備し、正式公開・タグ作成は行いません。未公開の配布ファイルへの直接リンクはありません。
+Windows（64bit）向けのPortaは、[GitHub Releases](https://github.com/yuna495/Porta/releases/latest)からダウンロードできます。
 
 ZIPは`Porta-v0.2.0-windows-x64.zip`です。展開して`porta.exe`を実行します。再配布時は付属のライセンス資料も維持してください。実行時に外部アイコンや追加アプリランタイムは不要です。
 
