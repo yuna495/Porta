@@ -13,6 +13,8 @@ mod icons;
 mod layout;
 mod manager_layout;
 #[cfg(windows)]
+mod menu;
+#[cfg(windows)]
 mod metrics;
 #[cfg(windows)]
 mod native;

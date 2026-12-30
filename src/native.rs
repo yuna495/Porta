@@ -35,6 +35,7 @@ const TRAY: u32 = WM_APP + 1;
 const SHOW_MANAGER: u32 = WM_APP + 2;
 const CAPTURE: u32 = WM_APP + 3;
 const CANCEL_CAPTURE: u32 = WM_APP + 4;
+const NOTIFY_ERROR: u32 = WM_APP + 5;
 const TRAY_RETRY: usize = 3;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const MOUSE_LEAVE: u32 = 0x02a3;
@@ -135,13 +136,39 @@ unsafe fn text(h: HWND) -> String {
 fn handle(a: &App, id: usize) -> HWND {
     a.controls.get(&id).copied().unwrap_or(null_mut())
 }
+fn important_error(key: T) -> bool {
+    matches!(
+        key,
+        T::ReadOnly
+            | T::SaveFailed
+            | T::NeedNamePath
+            | T::NeedIconIndex
+            | T::InvalidHex
+            | T::InvalidSettings
+            | T::InvalidAppearance
+            | T::ShortcutBusy
+            | T::HotkeyUnavailable
+            | T::CaptureFailed
+            | T::ColorDialogFailed
+            | T::TrayFailed
+            | T::StartupFailed
+    )
+}
 unsafe fn status(a: &App, s: &str) {
+    let changed = VIEW.with(|v| v.borrow().status != s);
     VIEW.with(|v| {
         let mut v = v.borrow_mut();
         v.status = s.into();
         v.status_key = T::ALL.iter().copied().find(|k| tr(*k) == s);
         v.status_detail = None;
     });
+    if changed
+        && !cfg!(test)
+        && IsWindowVisible(a.manager) != 0
+        && VIEW.with(|v| v.borrow().status_key.is_some_and(important_error))
+    {
+        PostMessageW(a.manager, NOTIFY_ERROR, 0, 0);
+    }
     InvalidateRect(a.manager, null(), 0);
 }
 unsafe fn status_error(a: &App, key: T, detail: &str) {
@@ -151,6 +178,9 @@ unsafe fn status_error(a: &App, key: T, detail: &str) {
         v.status_key = Some(key);
         v.status_detail = Some(detail.into());
     });
+    if !cfg!(test) && IsWindowVisible(a.manager) != 0 {
+        PostMessageW(a.manager, NOTIFY_ERROR, 0, 0);
+    }
 }
 unsafe fn persist(a: &App) {
     if !a.writable {
@@ -241,120 +271,88 @@ unsafe fn restore_tray_with(a: &mut App, fresh: bool, register: unsafe fn(HWND) 
     status(a, tr(T::TrayFailed));
     false
 }
-unsafe fn settings_menu(a: &mut App) {
-    end_capture(a);
-    let state = match crate::startup::state() {
-        Ok(s) => s,
-        Err(e) => {
-            message(a.manager, &format!("{}: {e}", tr(T::StartupFailed)));
-            return;
-        }
-    };
-    let menu = CreatePopupMenu();
-    if menu.is_null() {
-        return;
+fn settings_items(
+    a: &App,
+    state: &crate::startup::State,
+    read_error: Option<&str>,
+) -> Vec<crate::menu::Item> {
+    use crate::menu::Item;
+    let blocked = state.blocked || state.unknown_approval;
+    let mut items = vec![Item::action(1, tr(T::LaunchAtSignIn)).checked(state.current && !blocked)];
+    if read_error.is_some() || (blocked && state.current) {
+        items[0].enabled = false;
     }
-    let languages = CreatePopupMenu();
-    for (id, lang, key) in [
-        (152, Language::Ja, T::Japanese),
-        (153, Language::En, T::English),
-    ] {
-        AppendMenuW(
-            languages,
-            MF_STRING
-                | if a.config.language == lang {
-                    MF_CHECKED
+    if let Some(error) = read_error {
+        items.push(Item::action(0, &format!("{}: {error}", tr(T::StartupFailed))).disabled());
+    } else if blocked {
+        items.push(
+            Item::action(
+                0,
+                tr(if state.blocked {
+                    T::StartupBlocked
                 } else {
-                    0
-                },
-            id,
-            wide(tr(key)).as_ptr(),
+                    T::StartupUnknown
+                }),
+            )
+            .disabled(),
         );
     }
-    AppendMenuW(
-        menu,
-        MF_POPUP,
-        languages as usize,
-        wide(tr(T::LanguageSetting)).as_ptr(),
-    );
-    AppendMenuW(
-        menu,
-        MF_STRING,
-        107,
-        wide(&format!(
-            "{}: {}",
-            tr(T::HotkeySetting),
-            hotkey_name(a.config.hotkey_modifiers, a.config.hotkey_key)
-        ))
-        .as_ptr(),
-    );
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    let blocked = state.blocked || state.unknown_approval;
-    let checked = state.current && !blocked;
-    AppendMenuW(
-        menu,
-        MF_STRING
-            | if checked { MF_CHECKED } else { 0 }
-            | if blocked && state.current {
-                MF_GRAYED
-            } else {
-                0
-            },
-        1,
-        wide(tr(T::LaunchAtSignIn)).as_ptr(),
-    );
-    if blocked || (state.registered && !state.current) {
-        let hint = if state.blocked {
-            T::StartupBlocked
-        } else if state.unknown_approval {
-            T::StartupUnknown
-        } else {
-            T::StartupOldPath
-        };
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(tr(hint)).as_ptr());
+    if state.registered && !state.current {
+        items.push(Item::action(0, tr(T::StartupOldPath)).disabled());
     }
     if state.registered && (!state.current || blocked) {
-        AppendMenuW(menu, MF_STRING, 2, wide(tr(T::StartupRemove)).as_ptr());
+        items.push(Item::action(2, tr(T::StartupRemove)));
     }
+    items.push(Item::separator());
+    items.push(Item::sub(
+        tr(T::LanguageSetting),
+        tr(if a.config.language == Language::Ja {
+            T::Japanese
+        } else {
+            T::English
+        }),
+        vec![
+            Item::action(152, tr(T::Japanese)).checked(a.config.language == Language::Ja),
+            Item::action(153, tr(T::English)).checked(a.config.language == Language::En),
+        ],
+    ));
+    items.push(
+        Item::action(107, tr(T::HotkeySetting))
+            .value(&hotkey_name(a.config.hotkey_modifiers, a.config.hotkey_key)),
+    );
     let last_error = VIEW.with(|v| {
         let v = v.borrow();
-        matches!(
-            v.status_key,
-            Some(
-                T::ReadOnly
-                    | T::SaveFailed
-                    | T::NeedNamePath
-                    | T::NeedIconIndex
-                    | T::InvalidHex
-                    | T::InvalidSettings
-                    | T::InvalidAppearance
-                    | T::ShortcutBusy
-                    | T::HotkeyUnavailable
-                    | T::CaptureFailed
-                    | T::ColorDialogFailed
-                    | T::TrayFailed
-            )
-        )
-        .then(|| v.status.clone())
+        v.status_key
+            .filter(|k| important_error(*k))
+            .map(|_| v.status.clone())
     });
     if let Some(error) = last_error {
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&error).as_ptr());
+        items.push(Item::separator());
+        items.push(Item::action(0, &error).disabled());
     }
+    items
+}
+unsafe fn settings_menu(a: &mut App) {
+    end_capture(a);
+    let (state, read_error) = match crate::startup::state() {
+        Ok(s) => (s, None),
+        Err(e) => (
+            crate::startup::State {
+                registered: false,
+                current: false,
+                blocked: false,
+                unknown_approval: true,
+            },
+            Some(e),
+        ),
+    };
+    let items = settings_items(a, &state, read_error.as_deref());
     let mut rect: RECT = zeroed();
     GetWindowRect(handle(a, 157), &mut rect);
-    SetForegroundWindow(a.manager);
-    let choice = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTALIGN,
-        rect.right,
-        rect.bottom,
-        0,
-        a.manager,
-        null(),
-    );
-    DestroyMenu(menu);
-    PostMessageW(a.manager, WM_NULL, 0, 0);
+    let choice = crate::menu::show(a.manager, rect, items, a.dpi);
+    if IsWindowVisible(a.manager) != 0 {
+        SetFocus(handle(a, 157));
+    }
     if choice == 0 {
         return;
     }
@@ -389,7 +387,6 @@ unsafe fn settings_menu(a: &mut App) {
         ),
         Err(e) => {
             status_error(a, T::StartupFailed, &e);
-            message(a.manager, &format!("{}: {e}", tr(T::StartupFailed)));
         }
     }
 }
@@ -2068,41 +2065,6 @@ unsafe fn command(a: &mut App, id: usize, notification: usize) {
             }
             persist(a);
         }
-        151 => {
-            end_capture(a);
-            let mut r: RECT = zeroed();
-            GetWindowRect(handle(a, 151), &mut r);
-            let menu = CreatePopupMenu();
-            for (id, lang, key) in [
-                (152, Language::Ja, T::Japanese),
-                (153, Language::En, T::English),
-            ] {
-                AppendMenuW(
-                    menu,
-                    MF_STRING
-                        | if a.config.language == lang {
-                            MF_CHECKED
-                        } else {
-                            0
-                        },
-                    id,
-                    wide(tr(key)).as_ptr(),
-                );
-            }
-            let chosen = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_LEFTALIGN,
-                r.left,
-                r.bottom,
-                0,
-                a.manager,
-                null(),
-            );
-            DestroyMenu(menu);
-            if chosen != 0 {
-                PostMessageW(a.manager, WM_COMMAND, chosen as usize, 0);
-            }
-        }
         152 => change_language(a, Language::Ja),
         153 => change_language(a, Language::En),
         154 => change_page(a, -1),
@@ -2175,6 +2137,11 @@ unsafe fn drop_files(a: &mut App, drop: HDROP) {
     add_paths(a, paths);
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if matches!(msg, WM_CLOSE | WM_HOTKEY) && crate::menu::active_for(hwnd) {
+        crate::menu::dismiss();
+        PostMessageW(hwnd, msg, w, l);
+        return 0;
+    }
     // Synchronous owner draw can reenter while an action mutates App. Its immutable view is separate.
     match msg {
         WM_DRAWITEM => {
@@ -2350,6 +2317,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 Some(0)
             }
+            NOTIFY_ERROR => {
+                let error = VIEW.with(|v| {
+                    let v = v.borrow();
+                    v.status_key
+                        .filter(|k| important_error(*k))
+                        .map(|_| v.status.clone())
+                });
+                if let Some(error) = error {
+                    message(a.manager, &error);
+                }
+                Some(0)
+            }
             SHOW_MANAGER => {
                 show_manager(a);
                 Some(0)
@@ -2516,27 +2495,26 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 match l as u32 & 0xffff {
                     WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => show_manager(a),
                     WM_RBUTTONUP | WM_CONTEXTMENU => {
-                        SetForegroundWindow(hwnd);
-                        let menu = CreatePopupMenu();
-                        for (id, title) in [
-                            (201, tr(T::OpenLauncher)),
-                            (202, tr(T::Manage)),
-                            (203, tr(T::Exit)),
-                        ] {
-                            AppendMenuW(menu, MF_STRING, id, wide(title).as_ptr());
-                        }
                         let mut p: POINT = zeroed();
                         GetCursorPos(&mut p);
-                        let id = TrackPopupMenu(
-                            menu,
-                            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                            p.x,
-                            p.y,
-                            0,
+                        let id = crate::menu::show(
                             hwnd,
-                            null(),
+                            g::rect(p.x, p.y, 0, 0),
+                            vec![
+                                crate::menu::Item::action(201, tr(T::OpenLauncher)),
+                                crate::menu::Item::action(202, tr(T::Manage)),
+                                crate::menu::Item::separator(),
+                                crate::menu::Item::action(203, tr(T::Exit)),
+                            ],
+                            a.test_dpi.unwrap_or_else(|| {
+                                let tray = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
+                                if tray.is_null() {
+                                    GetDpiForSystem().max(96)
+                                } else {
+                                    GetDpiForWindow(tray).max(96)
+                                }
+                            }),
                         );
-                        DestroyMenu(menu);
                         PostMessageW(hwnd, WM_COMMAND, id as usize, 0);
                         PostMessageW(hwnd, WM_NULL, 0, 0);
                     }
@@ -2729,6 +2707,7 @@ pub fn run() {
             return;
         }
         let diagnostic = args.get(1).is_some_and(|s| s == "--diagnostics");
+        let final_metrics = args.get(1).is_some_and(|s| s == "--final-metrics");
         let instance = match crate::resident::Instance::acquire() {
             Ok(i) => i,
             Err(e) => {
@@ -2773,7 +2752,7 @@ pub fn run() {
             .position(|a| a == "--test-dpi")
             .and_then(|i| args.get(i + 1))
             .and_then(|s| s.parse::<u32>().ok())
-            .filter(|d| [96, 120, 144].contains(d));
+            .filter(|d| [96, 120, 144, 192].contains(d));
         match create_app(config, path, writable, test_dpi) {
             Err(e) => message(null_mut(), &e),
             Ok(mut a) => {
@@ -2790,7 +2769,14 @@ pub fn run() {
                     }
                     status(&a, tr(T::TrayFailed));
                 }
-                if diagnostic {
+                if final_metrics {
+                    let output = args
+                        .get(2)
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from(".verification/final/metrics.json"));
+                    collect_final_metrics(&mut a, &output);
+                    destroy_app(a);
+                } else if diagnostic {
                     let output = args
                         .get(2)
                         .map(PathBuf::from)
@@ -2834,6 +2820,100 @@ unsafe fn pump() {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+}
+unsafe fn metric_idle(duration: std::time::Duration) {
+    let start = std::time::Instant::now();
+    while start.elapsed() < duration {
+        let left = duration
+            .saturating_sub(start.elapsed())
+            .as_millis()
+            .min(u32::MAX as u128)
+            .max(1) as u32;
+        MsgWaitForMultipleObjects(0, null(), 0, left, QS_ALLINPUT);
+        pump();
+    }
+}
+thread_local! {static MENU_METRIC:RefCell<Option<serde_json::Value>>=const{RefCell::new(None)};static METRIC_FOLDER:RefCell<PathBuf>=const{RefCell::new(PathBuf::new())};}
+unsafe extern "system" fn sample_menu(_: HWND, _: u32, id: usize, _: u32) {
+    KillTimer(null_mut(), id);
+    let folder = METRIC_FOLDER.with(|p| p.borrow().clone());
+    let value =
+        crate::metrics::external_snapshot("settings_menu_visible", &folder, |t| metric_idle(t));
+    MENU_METRIC.with(|v| *v.borrow_mut() = Some(value));
+    crate::menu::dismiss();
+}
+unsafe extern "system" fn dismiss_menu(_: HWND, _: u32, id: usize, _: u32) {
+    KillTimer(null_mut(), id);
+    crate::menu::dismiss();
+}
+unsafe fn collect_final_metrics(a: &mut App, output: &std::path::Path) {
+    let folder = output.parent().unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(folder).unwrap();
+    let snap = |phase| crate::metrics::external_snapshot(phase, folder, |t| metric_idle(t));
+    let disk = std::fs::read(&a.path).ok();
+    let mut samples = vec![snap("startup")];
+    show_manager(a);
+    UpdateWindow(a.manager);
+    pump();
+    samples.push(snap("manager_visible"));
+    METRIC_FOLDER.with(|v| *v.borrow_mut() = folder.to_path_buf());
+    MENU_METRIC.with(|v| *v.borrow_mut() = None);
+    let timer = SetTimer(null_mut(), 0, 200, Some(sample_menu));
+    settings_menu(a);
+    KillTimer(null_mut(), timer);
+    samples.push(MENU_METRIC.with(|v|v.borrow_mut().take()).unwrap_or_else(||serde_json::json!({"phase":"settings_menu_visible","unmeasured":"popup closed before sampling"})));
+    for i in 0..200 {
+        let timer = SetTimer(null_mut(), 0, 10, Some(dismiss_menu));
+        settings_menu(a);
+        KillTimer(null_mut(), timer);
+        if i == 99 {
+            samples.push(snap("after_100_settings_menus"));
+        }
+    }
+    samples.push(snap("after_200_settings_menus"));
+    hide_manager(a);
+    pump();
+    samples.push(snap("manager_closed"));
+    toggle(a);
+    UpdateWindow(a.popup);
+    pump();
+    samples.push(snap("launcher_visible"));
+    hide_popup(a);
+    for _ in 0..30 {
+        toggle(a);
+        UpdateWindow(a.popup);
+        pump();
+        hide_popup(a);
+        pump();
+    }
+    samples.push(snap("after_30_launcher_cycles"));
+    assert!(a.controls.is_empty());
+    for i in 0..200 {
+        let timer = SetTimer(null_mut(), 0, 10, Some(dismiss_menu));
+        crate::menu::show(
+            a.manager,
+            g::rect(400, 200, 0, 0),
+            vec![
+                crate::menu::Item::action(201, tr(T::OpenLauncher)),
+                crate::menu::Item::action(202, tr(T::Manage)),
+                crate::menu::Item::separator(),
+                crate::menu::Item::action(203, tr(T::Exit)),
+            ],
+            a.dpi,
+        );
+        KillTimer(null_mut(), timer);
+        if i == 99 {
+            samples.push(snap("after_100_tray_menus"));
+        }
+    }
+    assert!(a.controls.is_empty());
+    samples.push(snap("after_200_tray_menus"));
+    assert_eq!(
+        std::fs::read(&a.path).ok(),
+        disk,
+        "metrics must not mutate configuration"
+    );
+    std::fs::write(output, serde_json::to_vec_pretty(&samples).unwrap()).unwrap();
 }
 unsafe fn diagnostics(a: &mut App, output: &std::path::Path) {
     let mut samples = vec![crate::metrics::current("startup")];

@@ -1,8 +1,40 @@
+# Rust build and release artifacts (Cargo.lock remains tracked).
 /target/
-*.pdb
-/.verification/
 /dist/
+*.pdb
+
+# Local validation, asset-generation tools and caches.
+/.verification/
+node_modules/
+__pycache__/
+*.pyc
+*.tmp
+*.log
+.cache/
+
+# Reproducible intermediate icon frames; master, ICO, preview and README logo stay tracked.
+/assets/icons/porta-16.png
+/assets/icons/porta-20.png
+/assets/icons/porta-24.png
+/assets/icons/porta-32.png
+/assets/icons/porta-40.png
+/assets/icons/porta-48.png
+/assets/icons/porta-128.png
+/assets/icons/porta-256.png
+
+# Personal editor/OS state. Shared editor files can be explicitly added if needed.
+/.vscode/settings.json
+/.vscode/launch.json
+/.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Environment files and private authentication material: never commit.
 .env
 .env.*
 *.env
 *.env.*
+*.pem
+*.key
+credentials.json

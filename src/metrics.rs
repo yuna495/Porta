@@ -78,6 +78,47 @@ pub unsafe fn sample(process: HANDLE, phase: &str) -> Sample {
 pub unsafe fn current(phase: &str) -> Sample {
     sample(GetCurrentProcess(), phase)
 }
+/// Opt-in final validation only. Query from a child so QueryWorkingSet's scratch
+/// allocation does not inflate the measured resident process.
+pub fn external_snapshot(
+    phase: &str,
+    folder: &std::path::Path,
+    idle: impl FnOnce(std::time::Duration),
+) -> serde_json::Value {
+    use std::{
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let exe = std::env::current_exe().unwrap();
+    let pid = std::process::id().to_string();
+    let first = folder.join(format!("{phase}-first.json"));
+    let last = folder.join(format!("{phase}.json"));
+    let collect = |file: &std::path::Path| {
+        let status = Command::new(&exe)
+            .arg("--measure-process")
+            .arg(&pid)
+            .arg(file)
+            .arg(phase)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(file).unwrap()).unwrap()
+    };
+    let before = collect(&first);
+    let clock = Instant::now();
+    idle(Duration::from_secs(2));
+    let mut after = collect(&last);
+    let seconds = clock.elapsed().as_secs_f64();
+    let cpu = (after["cpu_100ns"].as_u64().unwrap() - before["cpu_100ns"].as_u64().unwrap()) as f64
+        / 100000.0
+        / seconds;
+    after["cpu_percent_one_core"] = serde_json::json!((cpu * 1000.0).round() / 1000.0);
+    after["sample_seconds"] = serde_json::json!(seconds);
+    after
+}
 pub unsafe fn measure_command(args: &[String]) {
     let Some(pid) = args.get(2).and_then(|s| s.parse::<u32>().ok()) else {
         return;

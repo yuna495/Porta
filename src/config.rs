@@ -273,7 +273,7 @@ mod tests {
     fn v011_language_migration_and_user_data() {
         let old = r#"{"version":1,"launcher":{"icon_size":40,"cell_size":56,"max_columns":4,"opacity":75},"entries":[{"name":"翻訳しない名前","target":"D:\\日本語.exe"}]}"#;
         let mut c: Config = serde_json::from_str(old).unwrap();
-        assert_eq!(c.language, Language::system());
+        assert_eq!(c.language, Language::En);
         assert_eq!(c.launcher.icon_size, 40);
         for language in [Language::Ja, Language::En] {
             c.language = language;

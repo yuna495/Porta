@@ -9,25 +9,6 @@ pub enum Language {
     En,
 }
 impl Language {
-    pub fn from_lang_id(id: u16) -> Self {
-        if id & 0x3ff == 0x11 {
-            Self::Ja
-        } else {
-            Self::En
-        }
-    }
-    pub fn system() -> Self {
-        #[cfg(windows)]
-        {
-            Self::from_lang_id(unsafe {
-                windows_sys::Win32::Globalization::GetUserDefaultUILanguage()
-            })
-        }
-        #[cfg(not(windows))]
-        {
-            Self::En
-        }
-    }
     pub fn text(self, key: Text) -> &'static str {
         let (ja, en) = key.pair();
         match self {
@@ -38,10 +19,10 @@ impl Language {
 }
 impl Default for Language {
     fn default() -> Self {
-        Self::system()
+        Self::En
     }
 }
-thread_local! {static CURRENT:Cell<Language>=Cell::new(Language::system());}
+thread_local! {static CURRENT:Cell<Language>=Cell::new(Language::En);}
 pub fn set(language: Language) {
     CURRENT.with(|l| l.set(language));
 }
@@ -58,6 +39,7 @@ macro_rules! catalog{($($key:ident=>($ja:literal,$en:literal)),*$(,)?)=>{
 catalog! {
     LanguageSetting=>("表示言語","Language"),
     HotkeySetting=>("ランチャーのホットキー","Launcher shortcut"),
+    MenuTitle=>("Porta メニュー","Porta menu"),
     AppSettings=>("アプリ設定","App settings"),
     LaunchAtSignIn=>("Windowsログイン時に起動","Launch at Windows sign-in"),
     StartupOldPath=>("別のパスの登録があります。クリックで現在のEXEへ更新します。","A different command is registered. Click to use this executable."),
@@ -140,11 +122,8 @@ catalog! {
 mod tests {
     use super::*;
     #[test]
-    fn os_language_mapping() {
-        assert_eq!(Language::from_lang_id(0x0411), Language::Ja);
-        for l in [0x0409, 0x0809, 0x040c, 0x0804] {
-            assert_eq!(Language::from_lang_id(l), Language::En);
-        }
+    fn english_is_initial_language() {
+        assert_eq!(Language::default(), Language::En);
     }
     #[test]
     fn complete_catalog() {

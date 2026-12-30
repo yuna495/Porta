@@ -1,120 +1,96 @@
-# Porta v0.2.0 — アイコン実装・配布準備の検証記録
+# Porta v0.2.0 — final distribution-candidate validation
 
-**正式リリースではない。アイコンのユーザー目視確認と最終検証待ち。GitHub Releasesへの公開、v0.2.0タグ作成は実施していない。**
+This is a prepared candidate, not a published GitHub Release. No release tag was created. English is the initial language for new configurations; saved language selections are preserved. Copyright 2026 yuna495, MIT License.
 
-## 制作した素材
+## Implementation
 
-`assets/icons/`へ次を追加した。
+Settings, the language submenu and tray menu now share `src/menu.rs`: a small top-level, owned GDI popup with owner-drawn native button rows. Compared with owner-drawn HMENU, this allows the outer background/border/corners to be controlled without undocumented Windows theme APIs. Fonts and palette reuse existing graphics definitions. Native buttons expose names, current values, enabled state and focus to accessibility clients; full menu-provider/screen-reader compatibility is not claimed.
 
-| 素材 | 内容 |
-| --- | --- |
-| `porta.svg` | 1024正方形viewBoxの編集用ベクターマスター |
-| `porta.png` | 1024×1024、RGBA、外側透過 |
-| `porta.ico` | 16/20/24/32/40/48/64/128/256px、全9画像・32bpp RGBA |
-| `porta-small-16.svg` / `20` / `24` | 小サイズ専用の輪郭・配置を持つベクター |
-| `porta-16.png`〜`porta-256.png` | ICOと同一のサイズ別PNG（上記9サイズ） |
-| `preview.png` | マスター、256/128px、全小サイズの実寸、明暗背景、トレイ想定の比較 |
+Rows support arrows, Enter, right/left submenu navigation and Esc. Native mouse capture consumes dismissal clicks inside the application. Loss of activation/capture closes the popup; it does not steal foreground from another application. A single popup contains both panels. Work-area placement handles monitor edges, negative coordinates and a narrow-area fallback. Transient windows, fonts, brushes, regions and controls are released on close. The tray path does not create manager controls.
 
-![確認用プレビュー](../assets/icons/preview.png)
+Startup state still comes from the actual current-user Run/StartupApproved values. Disabled/stale/unknown states and removal/update actions remain available. A registry-read failure disables startup editing but leaves language and hotkey access available. Tray-menu DPI follows the tray window rather than an unrelated manager monitor. Important save/validation/hotkey failures notify immediately; ordinary success messages do not restore the removed status strip.
 
-添付画像の左上の紫案を目視で参照し、切り抜きや埋め込み画像を使わず再構成した。背景の角丸正方形と、丸い肩・D状の内側・緩く丸まる脚を持つ太いP、同一寸法96×96・間隔36の4マスをパスで定義した。Pは外部フォントに依存しない。SVGのtitle/descはメタデータであり、図内にPortaという文字は描かない。
+The management layout, launcher, preview, editor, approved icon and hotkey input screen were retained. No runtime dependency, render loop or background watcher was added.
 
-ネイビーのベースに上側の控えめな明色と右下の紫を重ね、Pは白から淡いラベンダーへ、4マスはラベンダー系で変化させた。過度な発光・影・立体効果は追加せず、背景境界に細い縁を置いた。参考画像の完全なトレースを主張するものではなく、ユーザーによる最終デザイン確認が必要。
+## Visual and input checks
 
-16/20/24pxはマスターPNGからの一括縮小ではない。専用のPパスで内側を広げ、マスを1.75/2.25/2.75px、間隔を1/1.25/1.5pxに調整。下段がPのカーブへ接近しないよう全体を上・左へ寄せた。小サイズでは細い縁・複雑な陰影を省き、明るい4マスとPのコントラストを優先した。実寸と8倍の最近傍拡大で4マスの分離を確認した。その他のサイズもSVGからそれぞれ直接ラスタライズする。
+In an isolated profile, the English dark settings menu, highlighted keyboard selection, current language/hotkey, dark language submenu and checked English item were observed. Right/Enter selected Japanese and updated the manager. A missing-name Save displayed its translated error immediately, without opening Settings. No new public screenshot was taken or substituted; both READMEs use the supplied `docs/screenshots/manager.png` unchanged.
 
-生成は`tools/generate-icons.cjs`。開発用のresvg 2.6.2、pngjs 7.0.0を使用し、Windows Segoe UIはプレビューの説明文だけに使用する。マスターSVGは外部フォント/画像不要。素材生成用パッケージは`.verification`内で、Cargoのビルド時/ランタイム依存には加えていない。
+Real taskbar mouse interaction, screen readers and real 125/150/200% OS scaling remain manual checks. Forced native drawing and geometry tests cover 96/120/144/192 DPI and negative/edge work areas; these are not real mixed-monitor tests. Synthetic tray callbacks/TaskbarCreated messages are distinguished from an actual Explorer restart.
 
-## リソースの埋め込みとUI
+## Tests and build
 
-`build.rs`を追加。GNU windresが必要で、新しいCargo依存は不要。ICOをOUT_DIRへコピーし、同ディレクトリにICON/VERSIONINFOのRCとCOFFを生成してリンクする。日本語を含む作業スペースのファイルをRust側で扱い、リソースコンパイラには相対の`porta.ico`を渡す。画像生成ツールは通常ビルドで呼ばない。
+The final source is checked with the GNU toolchain, locked cached dependencies, release build and cargo fmt. The normal suite has 38 tests; eight excluded tests are individually exercised: manager, appearance, resident, icon, popup keyboard/lifetime, registration flow, actual Run roundtrip, and Shell launch using a harmless probe. Detailed completion results and hashes are recorded below/in the final JSON.
 
-ICONグループID=1を使用。VERSIONINFOの数値と文字列はCargoのバージョンから生成し、固定値の二重管理をしない。
+The popup test dispatches native key messages deterministically after opening, so desktop foreground policy/user movement cannot invalidate the state test. It verifies submenu entry/back/selection, disabled-item handling paths and resource ownership. Native GDI drawing is exercised at 100/125/150/200% equivalents, with 100 opening/submenu/closing cycles after warm-up. Production has no test hook. Real keyboard selection/submenu operation was checked separately through the GUI.
 
-| 項目 | 検証値 |
-| --- | --- |
-| ProductName | Porta |
-| FileDescription | Porta - Lightweight Application Launcher |
-| InternalName | porta |
-| OriginalFilename | porta.exe |
-| FileVersion / ProductVersion | 0.2.0（固定数値0,2,0,0） |
-| CompanyName / LegalCopyright | 未設定。作者・ライセンスも独自決定していない |
+A clean-source copy was made from 101 explicitly staged Git inputs, excluding environment files, ignored PNG frames, caches and builds. It resides under the workspace's ignored validation directory. Builds use a distinct Cargo target directory on the data drive. Both release build and normal tests work without Node.js or pre-existing validation files. After final source updates the same isolated copy is synchronized from the index and checked again.
 
-`src/app_icon.rs`に内蔵アイコンの管理を集約した。標準サイズのクラス既定値は共有アイコンで、破棄しない。DPI別のウィンドウ/トレイ用は非共有LoadImageWで読み、RAIIでDestroyIconする。同じサイズはRcで共有し、DPIやタスクバーの実DPIが変わった場合だけ新しいサイズを読み込む。ハンドルをペイントごとに生成しない。
+All retained artwork was regenerated in an isolated directory using the documented pinned tools; master SVG/PNG, ICO, preview, 64px logo and optical SVGs matched byte-for-byte. Thus the approved design was not changed and ignored intermediate PNGs are not build prerequisites.
 
-管理画面はWNDCLASSEXの既定アイコンとWM_SETICONの大小を設定。トレイはShell_TrayWndのDPIからSM_CXSMICONを取得してサイズを選び、初回/復元の共通処理で同じキャッシュを再使用する。WM_DPICHANGED、WM_DISPLAYCHANGE/WM_SETTINGCHANGEでも必要なサイズを更新する。これはイベント時のみで、監視や描画ループは追加していない。
+## Repository and licensing
 
-| 適用箇所 | 確認状況 |
-| --- | --- |
-| EXEのICON/VERSIONINFO | 内蔵グループ9画像の実データとソースICOが一致。WindowsのVersionInfo読み取りも一致 |
-| EXEからのShellアイコン取得 | 16〜256pxの9サイズを実APIで取得、寸法・角の透明度を確認 |
-| ショートカットの既定アイコン | 対象をこのEXEにした日本語.lnkを作成し、既存の解析/アイコン取得経路で取得成功 |
-| 管理ウィンドウ | 実画面の左上にPロゴを目視確認。WM_GETICONの大小とクラス設定も確認 |
-| タスクバー・Alt+Tab | 対応する大小ハンドルの設定を確認。OSの実画面での目視は未実施 |
-| トレイ | 専用HICONの通知、サイズ選択、反復/復元時の同一ハンドルを確認。実トレイの明暗両テーマ目視は未実施 |
-| ランチャー | 登録件数不変をテストし、実画面のプレビューにも自分のロゴが追加されていないことを確認 |
+See REPOSITORY-AUDIT.md for the inventory and exact tracking changes. Eight reproducible PNG frames were removed from the index only; every local file was retained. Required artwork, Cargo.lock, sources and historical records remain tracked. No build output/cache was tracked. Both READMEs reference the single supplied screenshot. The screenshot contains no visible credentials, personal name or user-profile path.
 
-アイコン素材がない専用フォルダへEXEだけをコピーし、別の検証用LOCALAPPDATAで起動・管理画面表示に成功した。外部ICO/PNG/SVGの配置は不要。
+Eight existing commits were scanned in selected source/docs/manifest paths for common credential/private-key patterns, with no matches. Environment-variable files were excluded completely; this is not an exhaustive secret guarantee. No history was rewritten. Upstream copyright/author text was retained in licenses rather than sanitized.
 
-## 変更ファイル
+Porta's standard MIT LICENSE uses the user-confirmed holder yuna495. Cargo declares MIT. Cargo dependency MIT notices, the additional Unicode notice, Rust library notices and conservative GNU/native-runtime notices are included. Build-only procedural macros and asset tools are distinguished from executable dependencies in THIRD_PARTY_NOTICES.md. Imported DLL inspection showed Windows system DLLs, not Electron, WebView or Node runtimes.
 
-- 追加：`assets/icons/*`、`tools/generate-icons.cjs`、`build.rs`、`src/app_icon.rs`、`src/native_v020_tests.rs`、本記録、`v0.2.0-metrics.json`。
-- 更新：Cargo.toml / Cargo.lockのバージョン、main.rsのモジュール登録、native.rsのクラス/アイコン設定・DPI/復元連携、README。
-- 既存のJSON構造、ランチャーの合成・レイアウト、管理画面の内容・テーマは変更していない。
+## Measurement methods
 
-## テストとビルド
+Historical icon-implementation and compact-manager results are preserved in [the historical record](VALIDATION-v0.2.0-history.md), v0.2.0-metrics.json and v0.2.0-ui-build.json. They must not be treated as measurements of this menu-improved candidate.
 
-Windows 10 x64 10.0.19045、Rust 1.100.1、x86_64-pc-windows-gnu、既存GNU windresでリリースビルド成功。生成先は`D:\DevCache\cargo-target`。`cargo fmt -- --check`成功。
+Final staged measurements use the release candidate with three synthetic entries (Notepad, Explorer and a workspace folder), default appearance, 96 DPI, Windows 10 x64 build 19045 and Rust 1.100.1 GNU. Private Working Set is calculated from non-shared resident pages by a separate measurement process, so the QueryWorkingSet scratch allocation is outside the target. No Working Set trimming is used. Private Bytes and total Working Set remain separate fields.
 
-通常テスト37件成功、除外される7件も個別に実行して成功。
+The opt-in --final-metrics path samples every requested stage and checks the configuration remains byte-identical. It measures at 100 and 200 settings/tray opens to distinguish warm-up from cumulative growth. Its CPU interval includes creation/coordination of the measurement helper and diagnostic message dispatch; do not equate that with ordinary resident idle CPU. A separate ordinary-process CPU observation is also recorded. No helper is spawned in ordinary operation.
 
-- `embedded_icon_and_version_resources`：RT_GROUP_ICON/RT_ICONの全サイズ、RGBA PNG、ソースとのバイト一致、VERSIONINFO固定値と文字列。
-- `v020_icon_regression`：100/125/150%相当で大小HICONの実寸、WM_GETICON、クラス、ハンドル再利用、5回ウォームアップ後に100回の管理画面開閉＋トレイ更新でGDI/USER数不変、Shell抽出・日本語.lnk、パレット件数不変。
-- `v016_resident_regression`：単一起動/IPC、有限待機、TaskbarCreatedブロードキャスト、Shellアイコン削除後の復元、反復復元、失敗時の有限再試行、復元後の左右クリックメッセージ・ホットキー・終了。
-- `actual_run_roundtrip_restores_original`：現在ユーザーの実Run値を保存/復元し、有効/無効・旧パス・削除を検証。StartupApprovedは不変。自動起動機能自体は変更していない。
-- `v013_manager_regression` / `v015_appearance_regression` / `manager_flow_regression` / `shell_launch_smoke`：既存管理、登録/編集/削除、HDROP/.lnk、並べ替え、言語/ホットキー、外観ドラフト/適用/破棄、専用EXE起動の回帰。
+Prior v0.1.6/icon results used accessibility-observed interactive windows; the staged final diagnostic run may load different Shell/UIA/heap caches. Cross-build differences are descriptive, not evidence of a general memory improvement. MiB means 1024 squared bytes, and CPU percentages use one logical CPU as 100% over short sample intervals.
 
-SVGをresvgで描画し、PNGの1024正方形/RGBA/透明な四隅/不透明な内側と、ICO全画像の寸法を生成スクリプトで検証した。最終プレビューの実寸・拡大と管理画面のタイトルバーを目視確認した。
+## Remaining manual checks
 
-## v0.1.6との比較
+- User's final package/design approval, actual Explorer restart, real sign-out/sign-in, sleep/resume and long-duration running.
+- Oldest Windows 10 1703 and Windows 11 real machines; OS scaling/mixed DPI, screen-reader behavior, actual tray mouse interaction in both taskbar themes.
+- Explorer icon caching can retain an old image. Embedded resource/ICO data and WM_GETICON were verified; no cache deletion or Explorer restart was performed.
+- Very small/high-scale work areas use a compact submenu fallback; real-device visual checks remain advisable.
+- Drag edge auto-scroll is not implemented; use the wheel. Native file/folder/color dialogs keep Windows appearance.
 
-以下はUI整理前のアイコン実装ビルド（SHA-256はv0.2.0-metrics.json）の測定記録。UI整理後の配布ビルドは末尾の追記とv0.2.0-ui-build.jsonで区別する。
+## Distribution
 
-同じPC、同じ3件（メモ帳/Explorer/Portaフォルダ）、既定外観、96 DPIで製品EXEを順番に起動。両版の管理画面を画面照会してから、照会セッションをリセットし、別の観測ウィンドウを使って待機CPUを測定した。Working Setの強制縮小はしていない。Private Working Setは別プロセスからQueryWorkingSetの非共有常駐ページを数えた。CPUは約2.3秒の差分、1論理CPU=100%。
+The intended package is dist/Porta-v0.2.0-windows-x64.zip with porta.exe, LICENSE, THIRD_PARTY_NOTICES.md and the full licenses directory. SHA256SUMS.txt records EXE and ZIP hashes. Packaging builds the latest source; it does not publish or tag. The extracted package is smoke-tested with an isolated LOCALAPPDATA profile. Final measurements/package verification are appended below.
 
-| 状態/指標 | v0.1.6 | v0.2.0 |
-| --- | ---: | ---: |
-| EXEバイト数 | 591,872 | 700,928 |
-| 起動直後のPrivate WS | 1.25MiB | 1.33MiB |
-| 管理画面表示中のPrivate WS | 3.55MiB | 3.66MiB |
-| 管理画面を閉じた後のPrivate WS | 3.77MiB | 3.90MiB |
-| 上記3状態の待機CPU | いずれも0.00% | いずれも0.00% |
-| 閉じた後のGDI / USER | 25 / 19 | 31 / 21 |
+## Final measured candidate
 
-EXEは106.5KiB（約18.4%）増。閉じた後のPrivate WSは136KiB増で、今回の条件では従来の4MiB前後という比較基準を維持した。内蔵アイコン/ビットマップと、そのサイズ別ハンドルを保持する分のリソース増加はある。OS/Shell/UIA/ヒープのキャッシュやメモリ圧力で変動するため、この短時間測定を長期的な上限とはしない。
+EXE: 822,784 bytes; SHA-256 `d98ee02dbe8b9a699f87f5d3b77fe8b159b0dcbb99f68fe634345911af73c469`. ZIP: 671,447 bytes; SHA-256 `860c200fbc1d295f0468a50c1ed7d688b613e6c392281a4876bee5ba05434768`.
 
-診断モードでも200回のプレビュー更新、30+500回のランチャー表示、20+20回の管理画面開閉を両版で実施した。v0.2.0はランチャー反復前/30回後/さらに500回後ともGDI 31 / USER 24、管理画面20/40回後も31 / 24で、累積増加は認めなかった。Private Bytesは4,661,248→4,665,344→4,677,632バイト、管理画面20/40回後は5,517,312→4,804,608バイトと変動。Private BytesはPrivate WSとは別指標。診断モード中はUIA等の追加リソースがあるため、上表の静止状態と数を混同しない。
+Normal tests: **38 passed**. All **8 ignored native/integration tests passed individually**. Format check, GNU release and isolated-source release/38-test suite passed. The popup resource test initially rejected a decrease of one USER object; its assertion was corrected to reject growth while allowing Windows to release cached objects, then it passed (GDI 16→16, USER 21→21).
 
-生データ、素材・測定EXEのSHA-256は[v0.2.0-metrics.json](v0.2.0-metrics.json)に保存した。実ユーザーのconfig.jsonは前後のハッシュで保護し、自動起動試験の登録も元に戻した。
+| Stage | Private WS (MiB) | Total WS (MiB) | Private Bytes (MiB) | GDI | USER | Diagnostic CPU % |
+|---|---:|---:|---:|---:|---:|---:|
+| startup | 1.324 | 9.730 | 1.867 | 19 | 10 | 0.756 |
+| manager_visible | 2.164 | 16.023 | 2.965 | 37 | 88 | 0.000 |
+| settings_menu_visible | 2.168 | 16.129 | 2.969 | 45 | 92 | 0.000 |
+| after_100_settings_menus | 2.172 | 16.145 | 2.973 | 41 | 88 | 0.000 |
+| after_200_settings_menus | 2.172 | 16.145 | 2.973 | 41 | 88 | 0.000 |
+| manager_closed | 2.102 | 16.074 | 2.965 | 35 | 22 | 0.000 |
+| launcher_visible | 2.121 | 16.109 | 2.965 | 35 | 22 | 0.000 |
+| after_30_launcher_cycles | 2.121 | 16.152 | 2.965 | 35 | 22 | 0.000 |
+| after_100_tray_menus | 2.164 | 16.207 | 3.031 | 35 | 22 | 0.000 |
+| after_200_tray_menus | 2.164 | 16.211 | 3.031 | 35 | 22 | 0.000 |
 
-## 未検証・最終確認
+Settings 100→200: Private Working Set, Private Bytes, GDI and USER remain unchanged. Tray 100→200: those values remain unchanged. Initial cache warming increases objects before this plateau; these short tests do not prove unlimited leak-free operation.
 
-- ユーザーによる正式デザインの目視承認は未完了。
-- Windows標準Explorer上のEXE/.lnk、実タスクバー/Alt+Tab、実トレイの明暗両テーマでの目視は未実施。Shellの抽出とウィンドウへの設定は実APIで検証済み。旧アイコンが残る場合も、キャッシュを無断削除せず埋め込みリソースと区別して確認する。
-- 実際のExplorer再起動、再ログイン、PC再起動、Windows 10 1703実機、実OS倍率切替/混在DPI、長時間稼働は未実施。トレイ復元はテスト用メッセージで確認した。
-- ランチャー表示中・反復後のPrivate WSを静止状態で採取する比較は未実施。上記の診断モードでのリソース反復試験は実施済み。
-- 自動起動経由の実ログインは未実施。既存の登録・二重起動・復元の回帰テストは成功。
+An ordinary extracted-package process, measured externally after startup without diagnostic helpers in the target, used 1.332 MiB Private Working Set and 0.000% CPU during 2.26 seconds. This is a short observation, not an always-zero guarantee.
 
-配布準備用EXEは`dist/porta.exe`。最終の目視確認後に、ユーザーの指示に従って正式配布へ進む。今回、公開やタグ付けは行わない。
+### Historical comparison
 
-API参照：[Microsoftのアイコンリソース](https://learn.microsoft.com/en-us/windows/win32/menurc/about-icons)、[LoadImageW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-loadimagew)、[共有アイコンと所有権](https://learn.microsoft.com/en-us/windows/desktop/menurc/using-icons)。
+| Candidate | EXE bytes | Startup Private WS (MiB) | Manager Private WS (MiB) | Manager closed Private WS (MiB) |
+|---|---:|---:|---:|---:|
+| v0.1.6 (historical/UIA) | 591872 | 1.246 | 3.547 | 3.766 |
+| v0.2.0 icon phase (historical/UIA) | 700928 | 1.332 | 3.656 | 3.898 |
+| Final menu candidate (staged) | 822784 | 1.324 | 2.164 | 2.102 |
 
-## 追記：管理画面のUI整理
+Different cache/accessibility observation conditions limit direct comparison; no universal memory reduction is claimed. Historical ordinary idle samples reported 0.000%; final ordinary startup also reported 0.000% in its short interval. Raw values and timing are retained in [final JSON](v0.2.0-final-metrics.json) and historical JSON.
 
-上部のPorta見出し・常設通知欄を削除した。「自動起動登録を削除しました」などの通常通知は画面へ表示しない。言語は歯車メニューの「表示言語」サブメニュー、ホットキーは同メニューの「ランチャーのホットキー」へ移動した。歯車はランチャー管理パネル右上に配置。入力値不正やホットキー競合などの直近のエラーは歯車メニューから確認でき、既存の重大エラーダイアログは維持している。
+The ZIP was extracted to a fresh validation directory: its EXE hash matches dist/porta.exe, it starts without external icon assets, and a second --autostart instance exits within five seconds. Normal waiting CPU was sampled on this extracted binary. All test processes were stopped afterward.
 
-管理パネル・描画・クリッピング・スクロール位置を60論理px上へ詰め、96 DPIで初期ウィンドウを640×840から640×780へ縮小した。プレビューの操作領域は維持する。言語・通知の不要な常設コントロールも生成しない。ホットキーは変更時だけ小さなダーク入力画面を作成し、確定・Esc・フォーカス移動で閉じてリソースを解放する。以前のキー保持・競合検出・入力中のランチャー抑止は維持した。
-
-通常テスト37件と、管理・外観・常駐・アイコンの個別回帰テスト4件が成功。管理テストでは常設コントロールの不在、非入力時のホットキー欄非表示、入力画面への所属と終了時の解放を追加確認した。実画面でコンパクトな配置、歯車内の言語/ホットキー項目、ホットキー入力画面、Escによるキャンセルを確認済み。以前の7件中、Shell起動・実Run値の変更・登録フローの3件は今回のUI整理後には再実行していない。
-
-UI整理後のメモリ・CPUの比較再測定は未実施。前節の測定値を新版UIの実測値として流用しない。リリースビルドを再実行してdist/porta.exeを更新し、ハッシュ・サイズを[v0.2.0-ui-build.json](v0.2.0-ui-build.json)に保存する。バージョンは0.2.0の確認用ビルドのまま。正式公開・タグ付けは行っていない。
+Additional drawing stress passed: 200 preview updates retained GDI 37 (USER 87→85); 500 launcher cycles retained GDI/USER 31/21; manager cycles 20→40 retained GDI/USER 31/20. Private Bytes between the last manager samples increased by 12 KiB, so a perfectly flat heap footprint is not claimed.

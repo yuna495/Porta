@@ -42,6 +42,37 @@ fn v016_resident_regression() {
         pump();
         with_app(|a| {
             assert_ne!(IsWindowVisible(a.manager), 0);
+            for (registered, current, blocked) in [
+                (false, false, false),
+                (true, true, false),
+                (true, true, true),
+                (true, false, false),
+            ] {
+                let state = crate::startup::State {
+                    registered,
+                    current,
+                    blocked,
+                    unknown_approval: false,
+                };
+                let items = settings_items(a, &state, None);
+                assert_eq!(items[0].checked, current && !blocked);
+                assert_eq!(
+                    items.iter().any(|i| i.id == 2),
+                    registered && (!current || blocked)
+                );
+                assert!(items.iter().any(|i| i.id == 107));
+                assert!(items.iter().any(|i| i.children.len() == 2));
+            }
+            let state = crate::startup::State {
+                registered: false,
+                current: false,
+                blocked: false,
+                unknown_approval: true,
+            };
+            let items = settings_items(a, &state, Some("simulated registry read failure"));
+            assert!(!items[0].enabled);
+            assert!(items.iter().any(|i| i.id == 107 && i.enabled));
+            assert!(items.iter().any(|i| i.children.len() == 2 && i.enabled));
             hide_manager(a);
         });
         let registered_id = with_app(|a| {
@@ -85,7 +116,7 @@ fn v016_resident_regression() {
         // Exercise the restored v4 context-menu callback, then dismiss only this test menu.
         unsafe extern "system" fn dismiss(_: HWND, _: u32, id: usize, _: u32) {
             KillTimer(null_mut(), id);
-            EndMenu();
+            crate::menu::dismiss();
         }
         let timer = SetTimer(null_mut(), 0, 100, Some(dismiss));
         assert_ne!(timer, 0);

@@ -1,141 +1,84 @@
-# Porta 0.2.0 — 配布準備版
+[English](README.md) · [日本語](README.ja.md)
+
+# Porta
 
 ![Porta](assets/icons/porta-64.png)
 
-専用アイコンを組み込んだ確認用ビルドです。デザインの目視確認と残る実機検証が完了するまで、正式公開・リリースタグ作成は行いません。[アイコンの確認用プレビュー](assets/icons/preview.png)と[検証記録](docs/VALIDATION-v0.2.0.md)を参照してください。
+A lightweight icon-palette launcher for Windows. Press **Shift + Space** to bring your apps to the cursor, then click an icon to open it. Porta lives in the notification area and leaves your taskbar and desktop in place.
 
-Windows 10 バージョン1703以降（x64）向けの軽量アイコンランチャーです。Rust＋Win32で構成し、Electron、WebView、常時描画ループは使用しません。
+![Porta manager and live launcher preview](docs/screenshots/manager.png)
 
-## 起動と操作
+## Features
 
-`dist\porta.exe` を起動すると通知領域に常駐します。`Shift + Space`でカーソル付近にアイコンを表示し、クリックで起動します。Esc、フォーカス喪失、起動成功で閉じます。多数の項目はホイールでページを切り替えます。
+- Native Rust + Win32 application; no Electron or WebView.
+- Runs from a single EXE with an embedded icon and no installer.
+- Register apps, folders, Windows shortcuts and URL shortcuts, including multiple files by drag and drop.
+- Edit and reorder icons in the live preview. Drag to insert; use the wheel to move between pages.
+- Customize icon/cell sizes, columns, background opacity/color, padding, corners, hover appearance and borders.
+- Global shortcut capture, optional launch at sign-in, single-instance handoff and tray restoration after Explorer restarts.
+- Dark settings/tray menus, keyboard navigation, English and Japanese UI.
 
-トレイの左クリックで管理画面、右クリックで「ランチャーを開く」「管理画面」「終了」を表示します。管理画面を閉じても常駐を続けます。既存のWindowsタスクバーは変更しません。
+On the tested Windows 10 system, the final candidate used **1.33 MiB Private Working Set at startup** (3 entries); a separate short ordinary-idle sample recorded **0.000% CPU**. Final memory/CPU measurements and conditions are recorded in [validation](docs/VALIDATION-v0.2.0.md). Private Working Set is distinguished from total Working Set; results are specific to the test environment, not a guaranteed footprint.
 
-## 常駐と自動起動
+## Download
 
-ランチャー管理パネル右上の⚙から「Windowsログイン時に起動」を設定できます。初期状態では登録しません。変更は外観の「適用」と独立して即時反映します。現在ユーザーの`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`に、値名`Porta`、種類`REG_SZ`、内容`"現在のEXEの絶対パス" --autostart`を登録します。管理者権限は不要です。無効化はこの値だけを削除します。移動後の古いパスは案内を表示し、クリックした場合にだけ現在のEXEへ更新します。
+Release files will be offered through [GitHub Releases](https://github.com/yuna495/Porta/releases). This checkout prepares v0.2.0; it does not publish a release or create a release tag. No unpublished download asset is linked here.
 
-メニューを開くたびにWindowsの登録状態を読み直します。JSONには自動起動フラグを追加しません。Windows側で無効になっている場合はチェックせず、その旨を表示します。`StartupApproved`は読み取り専用で、Portaが無効化を解除することはありません。登録済みの場合は「Portaの自動起動登録を削除」も選べます。再度有効にするにはWindowsのスタートアップ設定を操作してください。未知の許可形式は有効と断定せず案内を表示します。
+The prepared package is named `Porta-v0.2.0-windows-x64.zip`. Extract it and run `porta.exe`. Keep the included license notices when redistributing. The executable needs no external icon files or additional app runtime.
 
-同一ユーザー・同一ログオンセッションの多重起動は名前付きミューテックスで防止します。EXEを再実行すると既存の管理画面を表示し、新しいプロセスは終了します。`--autostart`での二重起動は管理画面を開きません。初回起動もトレイに常駐し、ホットキー/トレイ登録失敗時もこのモードでは管理画面を自動表示しません。重複起動の初期化待ちは最大1.5秒で、既存プロセスを強制終了しません。
+## Requirements
 
-Explorerの`TaskbarCreated`通知でトレイアイコンを復元します。登録処理を共有し、既存アイコンの更新を先に試すため、復元要求が重なってもアイコンを追加し続けません。失敗時だけ1秒間隔、初回を含め最大3回試行し、成功時または上限で停止します。ホットキーや設定は変更せず、Porta自身も再起動しません。
+- Target: Windows 10 version 1703 or later, **x64**.
+- Tested: Windows 10 22H2, build 19045, x64.
+- Windows 10 1703 itself and Windows 11 have not been verified on real machines.
 
-## 管理画面
+## Getting started
 
-独立した登録一覧を廃止し、ライブプレビューを唯一のアプリ一覧兼管理領域にしました。上部に追加操作・プレビュー・外観設定、下部に選択項目の詳細を表示します。初期サイズは640×780px（96 DPI）。上部のPorta見出しと常設の成功通知を省き、従来より60px上へ詰めています。リサイズでき、収まらない内容はスクロールします。
+1. Run `porta.exe`. Click its notification-area icon to open the manager; check the tray overflow area if needed.
+2. Choose **Add files** or **Add folder**, or drop files/shortcuts onto the preview. Several files can be added together.
+3. Press **Shift + Space** to show the launcher near the cursor. Click an icon to launch it. Esc, loss of focus or a successful launch closes the palette.
+4. Click a preview icon to edit it. **Save** stores details. **Delete** removes only the registration after confirmation; the original file is preserved.
+5. Drag preview icons to reorder them. Use the wheel or page buttons for more entries; Esc cancels a drag.
 
-- 「ファイル追加」「フォルダ追加」で登録（各ダイアログでパス直接入力も可能）。
-- プレビューにEXE、.lnk、.url、フォルダなどを複数ドロップして末尾へ追加できます。最初に追加できた項目を選択し、該当ページへ移動します。
-- アイコンの左クリックで選択。枠は選択、背景変化はホバーを示します。ホバーでアプリ名を表示します。プレビューの操作ではアプリを起動しません。
-- 右クリックの「編集」で選択項目の詳細入力へフォーカスを移します。「削除」は確認ダイアログを表示し、登録情報だけを削除します。元ファイルは保持します。
-- 下部で表示名、対象パスを編集して「保存」。起動引数、作業フォルダ、アイコンパス、アイコン番号は「詳細設定」（初期状態は閉）に格納しています。未保存の詳細入力は閉じると破棄します。
-- アイコンを左ドラッグし、挿入線の位置で離すと挿入並べ替えします。行・ページをまたいで移動でき、選択中のアプリと未保存の詳細入力を保持します。
-- 並べ替えは設定ファイルと実ランチャーへ即時反映。Esc、領域外へのドロップ、キャプチャ喪失でキャンセルできます。
-- プレビュー下部に操作案内・表示倍率（常時表示）・ページ番号（1ページでも常時表示）を同一行で表示します。複数ページの場合は‹ / ›ボタンとマウスホイールで全ページを参照できます。ドラッグ中もホイールでページ移動できます。
+Right-click the tray icon for **Open launcher**, **Manage apps** or **Exit**. Closing the manager keeps Porta running.
 
-日本語 / Englishは⚙ →「表示言語」から再起動なしで切り替え、設定に保存します。初回や言語指定のない旧設定では、OSの表示言語が日本語なら日本語、それ以外なら英語にします。アプリ名やパスなどのユーザーデータは翻訳しません。Windows提供のシステムメニューやファイル選択画面はOSの言語に従います。
+## Settings and appearance
 
-⚙ →「ランチャーのホットキー」を選び、小さな入力画面で実際の組み合わせを押して変更します。Escまたはフォーカス移動でキャンセル。入力待機中だけキーボードフックを有効にし、ランチャー呼び出しを抑止します。競合時は以前の設定を保持します。
+The gear button opens the compact settings menu:
 
-## 外観設定と共有描画
+- **Launch at Windows sign-in** registers the current EXE for the current user. It is off until explicitly registered. Windows-side disabling is respected; stale paths can be updated explicitly.
+- **Language** selects English or Japanese immediately. New configurations start in English; existing saved choices are preserved.
+- **Launcher shortcut** opens key capture. Press the combination, or Esc to cancel. A conflict leaves the previous shortcut in place.
 
-数値入力または− / +で変更します。有効な値は即時プレビューへ反映し、「適用」で実ランチャーとJSONへ保存します。未適用の外観は管理画面を閉じると破棄します。値は96 DPIを基準とする論理サイズです。
+Appearance changes update the preview immediately. Choose **Apply** to save and update the real launcher. Closing the manager discards unapplied appearance changes. **Appearance details** contains colors, corners, padding, hover/border settings and an appearance-only reset.
 
-| 項目 | 初期値 | 範囲 |
-| --- | ---: | --- |
-| アイコン | 32px | 16–64px |
-| 最大列数 | 6 | 1–12 |
-| セル | 48px | アイコンサイズ+8〜96px |
-| 背景不透明度 | 96% | 40–100% |
+Settings are stored in `%LOCALAPPDATA%\Porta\config.json`, including registration order, language and appearance.
 
-初期値は外周余白8px、角丸10pxです。背景を透過してもアイコンの濃さは維持します。プレビューのチェック柄で透過を確認できます。選択枠・ドラッグ装飾は管理画面だけに表示します。
+## Uninstall
 
-プレビューと実ランチャーは同じ`Grid`、アイコンキャッシュ、`scene::render`とBGRAコンポジタを使用します。表示領域に収まらない場合は縦横比を保って縮小し、ページ番号・総ページ数・表示倍率を表示します。実ランチャーは最大6行のページ単位です。
+1. Turn off **Launch at Windows sign-in**.
+2. Exit Porta from its tray menu.
+3. Delete the EXE and extracted package files.
+4. Only if you also want to erase settings, delete `%LOCALAPPDATA%\Porta\`. This removes registered entries and appearance preferences.
 
-EXE・DLL・ICO内の自然サイズを調べ、必要な解像度を選びます。`PrivateExtractIconsW`、Shellのアイコンリソース解決、Jumboイメージリスト等を用い、失敗時はフォールバックします。縮小はプリマルチプライドBGRAの面積平均補間で行い、低解像度しかない場合は拡大しません。ショートカット固有のアイコンを尊重し、元のリンクが削除された場合は対象アイコンへフォールバックします。
+## Build
 
-管理画面はGDIのオーナードローと描画時だけのバックバッファ、実ランチャーは`UpdateLayeredWindow`によるピクセル単位アルファを使用します。アイコン取得は登録・更新・必要なDPI変更時に行い、描画のたびには取得しません。
-
-### ランチャー外観の詳細
-
-「外観の詳細設定」で追加項目を展開します。閉じた状態では項目分の空間を確保しません。アプリ詳細の「詳細設定」とは独立して開閉でき、折りたたみ・言語切り替えでも入力を保持します。管理画面自体の配色は変更しません。
-
-| 設定 | 初期値 | 範囲 |
-| --- | --- | --- |
-| 背景色 | `#202227` | RGB（`#RRGGBB`） |
-| ウィンドウ角丸 | 10px | 0–32px |
-| 外周余白 | 8px | 0–32px |
-| ホバー背景色 | `#30343E` | RGB（`#RRGGBB`） |
-| ホバー角丸 | 6px | 0–24px |
-| 枠線 | 無効 | 有効 / 無効 |
-| 枠線の色 | `#373941` | RGB（`#RRGGBB`） |
-
-サイズは96 DPI基準の論理px。枠線の太さは1論理pxで、角丸の内側に描画します。角丸0は矩形です。ウィンドウやセルに収まらない角丸は描画時に制限します。
-
-色見本のクリックでWindows標準の色選択を開くか、HEX欄へ直接入力します。不正なHEXは最後の有効色を維持し、適用時にエラーを表示します。透明度は既存の不透明度で調整し、アイコンの濃さは維持します。枠線も背景と同じ不透明度で合成します。枠線が無効の間は色入力と色見本を無効化します。Windows標準ダイアログはOSの言語・テーマに従います。
-
-追加項目もプレビューへ即時反映し、「適用」で実ランチャーとJSONへ保存します。ホバー色はプレビューのアイコンにカーソルを重ねて確認できます。「外観設定を初期値に戻す」は基本4項目と追加した外観だけをドラフトでリセットし、登録・順序・言語・ホットキーは保持します。リセットも適用前に閉じれば破棄されます。
-
-設定の追加キーは `background_color`、`corner_radius`、`padding`、`hover_color`、`hover_radius`、`border_enabled`、`border_color` です。色はHEX文字列で保存します。キーがないv0.1.4以前の設定には上表の初期値を補い、既存登録データを保持します。初期状態の描画は100/125/150%で旧版と画素一致を検証しています。
-
-## 保存と互換性
-
-`%LOCALAPPDATA%\Porta\config.json` に保存します。v0.1.0〜v0.1.4の設定を読み込めます。`language`は`ja` / `en`、未指定ならOSに合わせます。配列の順序が表示順で、`source_path`は元のショートカットを保持する任意項目です。
-
-一時ファイルへ書き込んでから設定を置き換えます。破損時は元ファイルを保持して保存を止めます。修復するか別名で保管して再起動してください。環境変数ファイルは使用しません。
-
-## ビルドと検証
-
-Rust 1.95以上とWindows用リンカーが必要です。この環境では既存のRust 1.100.1 GNUツールチェーンと`CARGO_TARGET_DIR=D:\DevCache\cargo-target`を使用しました。MSVCではC++ Build Toolsが必要です。
+Use Rust 1.95 or later with the Windows x64 GNU toolchain and GNU `windres` on PATH. Node.js and image-generation tools are **not** required for a normal build.
 
 ```powershell
-cargo +stable-x86_64-pc-windows-gnu build --release
-cargo +stable-x86_64-pc-windows-gnu test
-cargo +stable-x86_64-pc-windows-gnu test manager_flow_regression -- --ignored --test-threads=1
-cargo +stable-x86_64-pc-windows-gnu test v013_manager_regression -- --ignored --test-threads=1
-cargo +stable-x86_64-pc-windows-gnu test v015_appearance_regression -- --ignored --test-threads=1
-cargo fmt -- --check
+cargo +stable-x86_64-pc-windows-gnu build --release --locked
 ```
 
-GNUの`windres`がPATHに必要です（またはプロセスの`WINDRES`で実行ファイルを指定）。`build.rs`がICOとCargoのバージョンからWindowsのICON/VERSIONINFOリソースを作り、EXEへリンクします。通常のRustビルドにNodeや外部の画像ファイル配置は不要です。
+See [BUILD](docs/BUILD.md) for prerequisites, tests, artwork regeneration and packaging.
 
-通常テスト37件、個別実行した7件（登録・管理・外観・常駐・アイコン・Shell起動・自動起動の実登録試験）が成功しています。実登録試験は元の値を保存・復元します。常駐テストは通常のPortaを終了してから、`--ignored --test-threads=1`で個別に実行してください。測定条件・結果・未検証項目は[検証記録](docs/VALIDATION-v0.2.0.md)を参照してください。
+## Technical documentation
 
-## 専用アイコン
+- [Architecture](docs/ARCHITECTURE.md)
+- [Build and packaging](docs/BUILD.md)
+- [Validation and limitations](docs/VALIDATION-v0.2.0.md)
+- [Repository audit](docs/REPOSITORY-AUDIT.md)
+- [Release notes draft](docs/RELEASE-NOTES-v0.2.0.md)
 
-`assets/icons/porta.svg`が編集用マスターです。Pはフォントを使わないパスで、ネイビー〜紫の角丸背景、白〜淡いラベンダーのP、等間隔の4マスを再構成しました。`porta.png`は外側透過の1024px RGBA、`porta.ico`は16/20/24/32/40/48/64/128/256pxを含みます。16/20/24pxは専用SVGで内側・輪郭・マスの位置を調整しています。サイズ別PNGと`preview.png`も同じディレクトリにあります。
+## License
 
-EXE内のアイコンをトレイ、管理ウィンドウ、タスクバー/Alt+Tab用に読み込みます。同じサイズのハンドルは共有し、DPI/表示設定変更時に必要なサイズだけ更新します。ランチャーの登録パレットにはロゴを追加しません。EXEだけの配置で動作し、外部ICOを必要としません。
-
-素材の再生成時だけ、Nodeと開発用の`@resvg/resvg-js@2.6.2` / `pngjs@7.0.0`を使用します。通常のビルドやアプリ実行には不要です。
-
-```powershell
-npm install --prefix .verification/v020/tools --cache D:\DevCache\npm --ignore-scripts --no-audit --no-fund @resvg/resvg-js@2.6.2 pngjs@7.0.0
-node tools/generate-icons.cjs
-```
-
-## 構成と軽量性
-
-| ファイル | 役割 |
-| --- | --- |
-| `src/native.rs` | トレイ、管理画面、プレビュー操作、ホットキー、Shell連携 |
-| `src/app_icon.rs` / `build.rs` | 内蔵アイコンのDPI別読み込み・所有権、Windowsリソース生成 |
-| `src/startup.rs` | 現在ユーザーの自動起動登録・許可状態の読み取り |
-| `src/resident.rs` | SID単位のミューテックス、初期化完了イベント、既存プロセスへの通知 |
-| `src/manager_layout.rs` | 上下レイアウトの共通配置 |
-| `src/reorder.rs` | 挿入並べ替え、ドラッグ閾値、選択の追従 |
-| `src/layout.rs` | DPI、グリッド、ページ、座標変換 |
-| `src/scene.rs` / `src/composite.rs` | 実ランチャーとプレビュー共通の合成 |
-| `src/icons.rs` / `src/graphics.rs` | アイコン取得・縮小、GDIリソースのRAII |
-| `src/i18n.rs` / `src/dialog.rs` | 翻訳カタログ、確認・パス入力ダイアログ |
-| `src/config.rs` / `src/metrics.rs` | 設定永続化、明示実行時の測定 |
-
-待機は`GetMessageW`でブロックします。再描画は設定変更・マウス操作などのイベント時だけです。名前ツールチップの遅延タイマーは1回で停止し、ページ変更・ドラッグ・非表示でキャンセルします。管理画面を閉じると専用アイコンソース・ドラフトDIB・詳細プレビュー・フォント・ブラシ・子コントロールを解放します。実ランチャーの小さなキャッシュは保持します。
-
-## 制限
-
-ドラッグの端での自動スクロールはありません。ホイールでページを移動してください。OS側のDPI切り替え・混在DPIモニター、Explorerでの実マウスによる外部ドロップ、長時間のメモリ推移、スリープ復帰、特殊なShell項目は追加検証が必要です。
-
-アイコン取得はUIスレッドで行うため、ネットワークパスや特殊なShell拡張では一時的に待つ場合があります。Windows提供のダイアログやスクロールバーの色はOSの対応状況に依存します。グリッドのキーボード移動、タブ分類、テーマ切り替え、インストーラーは未実装です。実際のExplorer再起動・Windows再ログインは自動試験で実施していません。Runのコマンドは260 UTF-16文字までとし、超過時はエラーを表示します。
+Porta is licensed under the [MIT License](LICENSE), copyright 2026 yuna495. Dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md) and [license texts](licenses/).
