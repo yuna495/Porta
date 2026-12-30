@@ -22,7 +22,7 @@ On the tested Windows 10 system, the final candidate used **1.33 MiB Private Wor
 
 ## Download
 
-Release files will be offered through [GitHub Releases](https://github.com/yuna495/Porta/releases). This checkout prepares v0.2.0; it does not publish a release or create a release tag. No unpublished download asset is linked here.
+Download Porta for Windows (x64) from [GitHub Releases](https://github.com/yuna495/Porta/releases/latest).
 
 The prepared package is named `Porta-v0.2.0-windows-x64.zip`. Extract it and run `porta.exe`. Keep the included license notices when redistributing. The executable needs no external icon files or additional app runtime.
 
