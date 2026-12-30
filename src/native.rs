@@ -3516,19 +3516,15 @@ unsafe fn preview_menu(a: &mut App, l: LPARAM) {
         p = POINT { x, y };
         ClientToScreen(handle(a, 160), &mut p);
     }
-    let menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 181, wide(tr(T::Edit)).as_ptr());
-    AppendMenuW(menu, MF_STRING, 104, wide(tr(T::Delete)).as_ptr());
-    let chosen = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        p.x,
-        p.y,
-        0,
+    let chosen = crate::menu::show(
         a.manager,
-        null(),
+        g::rect(p.x, p.y, 0, 0),
+        vec![
+            crate::menu::Item::action(181, tr(T::Edit)),
+            crate::menu::Item::action(104, tr(T::Delete)),
+        ],
+        a.dpi,
     );
-    DestroyMenu(menu);
     if chosen != 0 {
         PostMessageW(a.manager, WM_COMMAND, chosen as usize, 0);
     }

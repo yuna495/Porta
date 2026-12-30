@@ -1,0 +1,20 @@
+{
+  "version": "0.2.0",
+  "scope": "Preview context menu unified with existing dark menu",
+  "exe": {
+    "size_bytes": 822784,
+    "sha256": "4618585da32c653e000bfa15658ca48dcadfd6e28444077943bd5287727bb3e3"
+  },
+  "zip": {
+    "size_bytes": 671545,
+    "sha256": "841ed3c0c3ecac9d77d188bed1704b4b374d116d3a8377837adc9e4e760703ec"
+  },
+  "checks": {
+    "fmt": "passed",
+    "GNU_release": "passed",
+    "GUI": "Dark Edit/Delete; right-click target selection; Down selection; Esc dismissal; Enter Edit focuses selected display name",
+    "other_custom_native_popup_menus": "none found",
+    "full_tests_and_performance": "Not repeated, as requested. Prior measurements remain tied to their original binary.",
+    "zip_exe_hash": "matches"
+  }
+}
